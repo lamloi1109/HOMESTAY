@@ -12,4 +12,4 @@ Default 5-role canonical triage labels (`needs-triage`, `needs-info`, `ready-for
 
 ### Domain docs
 
-Single-context layout (`CONTEXT.md` + `docs/adr/` at the root). See `docs/agents/domain.md`.
+Single-context layout (`GLOSSARY.md` + `docs/adr/` at the root). See `docs/agents/domain.md`.

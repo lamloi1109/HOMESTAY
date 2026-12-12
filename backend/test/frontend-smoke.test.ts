@@ -44,3 +44,44 @@ test('the actual frontend client browses and reserves through Express without ac
     await ctx.close();
   }
 });
+
+test('the admin calendar module lays out a real calendar response and offers the right booking actions', async () => {
+  const ctx = await setupTest();
+  const server = ctx.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+  try {
+    const f = await seedFixture(ctx.pool);
+    const calendar = await import(new URL('../../frontend/src/app/admin/_lib/calendar.ts', import.meta.url).href);
+    const today = calendar.vietnamToday();
+    const made = await fetch(`${base}/api/v1/bookings`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room_id: f.roomId, check_in: calendar.addDays(today, 2), check_out: calendar.addDays(today, 4), guest_name: 'Panel Guest', guest_email: 'panel@example.com', guest_phone: '0911222333', num_guests: 2 }) });
+    assert.equal(made.status, 201);
+    const auth = { Authorization: `Bearer ${f.ownerToken}` };
+    const load = async () => (await fetch(`${base}/api/v1/orgs/${f.orgId}/calendar?from=${today}&to=${calendar.addDays(today, 14)}`, { headers: auth })).json();
+    let data = await load();
+    const [group] = calendar.groupRooms(data.rooms);
+    assert.equal(group.property.name, 'Test Property');
+    const [bar] = calendar.bookingBars(data.bookings, f.roomId, today);
+    assert.deepEqual([bar.column, bar.span], [3, 2]);
+    let panel = calendar.bookingPanel(bar.booking, data.rooms[0], today);
+    const rows = Object.fromEntries(panel.rows.map((row: { label: string; value: string }) => [row.label, row.value]));
+    assert.equal(rows['Khách'], 'Panel Guest');
+    assert.equal(rows['Điện thoại'], '0911222333');
+    assert.equal(rows['Tổng tiền'], '1.000.000 đ');
+    assert.ok(rows['Giữ chỗ đến']);
+    assert.deepEqual(panel.actions.map((a: { action: string }) => a.action), ['confirm', 'mark-paid', 'cancel']);
+
+    // Running the panel's action with the booking's version moves it on; check-in then waits for the arrival date.
+    const paid = await fetch(`${base}/api/v1/bookings/${bar.booking.id}/mark-paid`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: bar.booking.version }) });
+    assert.equal(paid.status, 200);
+    data = await load();
+    panel = calendar.bookingPanel(data.bookings[0], data.rooms[0], today);
+    assert.deepEqual(panel.actions.map((a: { action: string; disabledReason?: string }) => [a.action, Boolean(a.disabledReason)]), [['check-in', true], ['cancel', false]]);
+  } finally {
+    await new Promise<void>((resolve,reject) => { server.close(error => error ? reject(error) : resolve()); });
+    await ctx.close();
+  }
+});

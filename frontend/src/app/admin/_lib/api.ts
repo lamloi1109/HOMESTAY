@@ -1,3 +1,5 @@
+import type { BookingAction, CalendarBooking, CalendarData } from "./calendar";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const TOKEN_KEY = "gaoji-admin-token";
 
@@ -179,3 +181,12 @@ export const createAdminLease = (data: LeasePayload) =>
 
 export const updateAdminLease = (id: string, data: Partial<Omit<LeasePayload, "property_id">>) =>
   request<AdminLease>(`/api/v1/admin/leases/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+
+export type { BookingAction, CalendarBooking, CalendarData, CalendarRoom } from "./calendar";
+
+export const getBookingCalendar = (orgId: string, from: string, to: string) =>
+  request<CalendarData>(`/api/v1/orgs/${orgId}/calendar?${new URLSearchParams({ from, to }).toString()}`);
+
+/** Chạy một bước của booking (confirm, mark-paid, cancel, check-in, check-out) với version hiện tại. */
+export const runBookingAction = (bookingId: string, action: BookingAction, version: number) =>
+  request<CalendarBooking>(`/api/v1/bookings/${bookingId}/${action}`, { method: "POST", body: JSON.stringify({ version }) });

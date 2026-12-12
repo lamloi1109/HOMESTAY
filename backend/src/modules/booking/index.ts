@@ -2,6 +2,8 @@
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
 import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, transitionBooking, unavailableNights } from './service.js';
+import { timingSafeEqual } from 'node:crypto';
+import { HttpError } from '../../core.js';
 import { emailAddress } from '../../email.js';
 
 const createSchema = z.object({
@@ -57,7 +59,13 @@ export function registerBookings(app: Express, ctx: AppContext): void {
     const to = validate(date, req.query.check_out);
     res.json(await availableRooms(ctx.pool, roomTypeId, from, to));
   }));
-  app.post('/api/v1/internal/expire-bookings', asyncRoute(async (_req, res) => {
+  app.post('/api/v1/internal/expire-bookings', asyncRoute(async (req, res) => {
+    const expected = ctx.config.internalToken;
+    // Unconfigured deployments expose nothing; a wrong token is a 401 so misconfiguration is visible.
+    if (!expected) throw new HttpError(404, 'Not Found');
+    const given = Buffer.from(req.header('x-internal-token') ?? '');
+    const secret = Buffer.from(expected);
+    if (given.length !== secret.length || !timingSafeEqual(given, secret)) throw new HttpError(401, 'Internal token không hợp lệ');
     res.json({ expired: await expireBookings(ctx.pool) });
   }));
 }

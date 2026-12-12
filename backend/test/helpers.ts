@@ -12,7 +12,7 @@ import type { StorageService } from '../src/modules/storage.js';
 
 export const testSecret = 'test-only-jwt-secret-never-used-in-production';
 
-export async function setupTest(options: { storage?: StorageService; initialize?: boolean } = {}) {
+export async function setupTest(options: { storage?: StorageService; initialize?: boolean; env?: Record<string, string> } = {}) {
   const connectionString = (process.env.HOMESTAY_TEST_DATABASE_URL ??
     'postgresql://homestay:homestay@127.0.0.1:5432/homestay_test')
     .replace(/^postgresql\+(asyncpg|psycopg):/, 'postgresql:');
@@ -24,7 +24,7 @@ export async function setupTest(options: { storage?: StorageService; initialize?
   const pool = new pg.Pool({ connectionString, options: `-c search_path=${schema}`, max: 15 });
   const uploadDir = await mkdtemp(join(tmpdir(), 'homestay-http-'));
   const config = loadConfig({ HOMESTAY_DATABASE_URL: connectionString, HOMESTAY_JWT_SECRET: testSecret,
-    HOMESTAY_UPLOAD_DIR: uploadDir });
+    HOMESTAY_UPLOAD_DIR: uploadDir, ...options.env });
   const close = async () => {
     await pool.end();
     await admin.query(`DROP SCHEMA "${schema}" CASCADE`);

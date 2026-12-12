@@ -75,12 +75,13 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | GET `/orgs/:org_id/bookings` | `booking:read` in org | Optional `status` alias | 200 Booking list, creation descending, maximum 200 |
 | GET `/rooms/:room_id/availability` | Public | Required `from`,`to` dates | 200 `{room_id,date_from,date_to,unavailable_nights}`; nonexistent room gives empty nights |
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |
-| POST `/internal/expire-bookings` | Public (legacy scheduler policy) | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain |
+| POST `/internal/expire-bookings` | Header `X-Internal-Token` equal to `HOMESTAY_INTERNAL_TOKEN` | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain; 404 when no token is configured; 401 missing/wrong token |
 
 Booking projection: `id,code,org_id,property_id,room_id,guest_name,guest_email,
 check_in,check_out,num_guests,status,expires_at,version,total_amount,currency`.
 Enums: `pending,confirmed,checked_in,checked_out,cancelled,expired`.
-Stay nights are half-open `[check_in,check_out)`. Holds default to 15 minutes and
+The backend process also expires stale holds every 60 seconds by itself.
+Stay nights are half-open `[check_in,check_out)`. Holds default to 15 minutes (production sets 60) and
 maximum stay defaults to 30 nights; both are configuration. Pricing uses the
 room-type base price with each date's override, accumulated without binary-float
 money arithmetic. Codes retain `BK` plus eight unambiguous uppercase characters.

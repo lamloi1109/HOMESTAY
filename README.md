@@ -113,7 +113,8 @@ Giá tính bằng PostgreSQL NUMERIC và cộng số nguyên chính xác, trả 
 Hold mặc định 15 phút, tối đa 30 đêm (có thể cấu hình). Scheduler hiện có tiếp tục gọi
 `POST /api/v1/internal/expire-bookings` mỗi phút; endpoint idempotent.
 Quyền quản lý tài sản/booking/doanh thu dựa vào permission trong organization.
-API `/admin/*` giữ chính sách legacy: chỉ yêu cầu tài khoản active; thay đổi policy là scope riêng.
+API `/admin/*` cũng yêu cầu permission trong org của bản ghi (`booking:*` cho yêu cầu tư vấn/hợp đồng,
+`property:*` cho căn hộ/dịch vụ); danh sách chỉ trả bản ghi thuộc org mà tài khoản có quyền đọc.
 
 ## Ảnh và Cloudflare R2
 

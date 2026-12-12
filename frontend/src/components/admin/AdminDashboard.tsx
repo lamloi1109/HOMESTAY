@@ -19,11 +19,21 @@ import {
 } from "@/app/admin/_lib/api";
 import { Button, Icon, Logo } from "@/components/gaoji";
 import { InquiryView } from "./InquiryView";
+import { NoPermission } from "./NoPermission";
 import { LeasesView } from "./LeasesView";
 import { StatusView } from "./StatusView";
 import { UnitsView } from "./UnitsView";
 
 type View = "status" | "inbox" | "units" | "leases";
+type Resource = "inquiries" | "units" | "leases";
+// Which admin lists each view reads; any 403 among them replaces the view with the notice.
+const VIEW_NEEDS: Record<View, Resource[]> = {
+  status: ["units", "inquiries", "leases"],
+  inbox: ["inquiries"],
+  units: ["units"],
+  leases: ["leases", "units"],
+};
+
 const VIEWS: Array<{ id: View; label: string; eyebrow: string; title: string; icon: string }> = [
   { id: "status", label: "Tình Trạng Căn Hộ", eyebrow: "Vận Hành Hằng Ngày", title: "Tình Trạng Căn Hộ", icon: "door-open" },
   { id: "inbox", label: "Hộp Yêu Cầu", eyebrow: "Guest Relations", title: "Hộp Yêu Cầu Từ Khách", icon: "users" },
@@ -40,6 +50,8 @@ export function AdminDashboard() {
   const [inquiries, setInquiries] = useState<AdminInquiry[]>([]);
   const [units, setUnits] = useState<AdminUnit[]>([]);
   const [leases, setLeases] = useState<AdminLease[]>([]);
+  // Lists the account may not read (403) are shown as a no-permission notice per view.
+  const [forbidden, setForbidden] = useState<Set<Resource>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -52,15 +64,22 @@ export function AdminDashboard() {
         setUser(nextUser);
         setOrg(orgs[0] ?? null);
         if (!orgs[0]) return;
-        const [nextInquiries, nextUnits, nextLeases] = await Promise.all([
+        const [nextInquiries, nextUnits, nextLeases] = await Promise.allSettled([
           listAdminInquiries(),
           listAdminUnits(),
           listAdminLeases(),
         ]);
         if (!active) return;
-        setInquiries(nextInquiries);
-        setUnits(nextUnits);
-        setLeases(nextLeases);
+        const denied = new Set<Resource>();
+        const take = <T,>(resource: Resource, result: PromiseSettledResult<T[]>, set: (value: T[]) => void) => {
+          if (result.status === "fulfilled") { set(result.value); return; }
+          if (result.reason instanceof AdminApiError && result.reason.status === 403) { denied.add(resource); set([]); return; }
+          throw result.reason;
+        };
+        take("inquiries", nextInquiries, setInquiries);
+        take("units", nextUnits, setUnits);
+        take("leases", nextLeases, setLeases);
+        setForbidden(denied);
       })
       .catch((cause: unknown) => {
         if (!active) return;
@@ -113,10 +132,12 @@ export function AdminDashboard() {
       <header className="border-b border-[var(--hairline-strong)] bg-[var(--canvas-warm)] px-5 sm:px-8 lg:px-10 py-6 flex flex-wrap gap-4 items-end justify-between"><div><span className="font-sans text-[.6875rem] font-semibold uppercase tracking-[.18em] text-[var(--gold-900)]">{active.eyebrow}</span><h1 className="font-display text-3xl sm:text-4xl font-normal leading-tight mt-1">{active.title}</h1></div><div className="flex flex-wrap items-center gap-3"><span className="font-sans text-xs font-semibold uppercase tracking-[.14em] text-[var(--text-muted)]">{todayLabel}</span><Button type="button" variant="primary" size="sm" icon="calendar-check" onClick={openNewRequest}>Thêm Yêu Cầu Mới</Button></div></header>
       <div className="p-5 sm:p-8 lg:p-10">
         {!org ? <p role="status" className="border border-[var(--hairline-strong)] bg-[var(--surface-raised)] p-8 font-italic italic text-[var(--text-muted)]">Tài khoản chưa thuộc org nào. Liên hệ quản trị viên để được cấp quyền.</p> : <>
+        {VIEW_NEEDS[view].some((resource) => forbidden.has(resource)) ? <NoPermission /> : <>
         {view === "status" && <StatusView units={units} inquiries={inquiries} leases={leases} />}
         {view === "inbox" && <InquiryView inquiries={inquiries} onChange={replaceInquiry} />}
         {view === "units" && <UnitsView units={units} onChange={replaceUnit} />}
         {view === "leases" && <LeasesView leases={leases} units={units} onCreate={(lease) => setLeases((items) => [...items, lease].sort((a, b) => a.end_date.localeCompare(b.end_date)))} onChange={replaceLease} />}
+        </>}
         </>}
       </div>
     </main>

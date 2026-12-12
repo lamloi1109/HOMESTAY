@@ -107,11 +107,22 @@ stages: `new,talking,hold,won,lost`.
 
 ## Administrative operations
 
-All `/admin/*` routes historically require an active account **only**, with no
-organization permission filter. This includes accounts without a membership.
-This documented compatibility policy is retained; security-policy changes require
-separate scope. Public catalog writes and booking management still enforce their
-organization permissions independently.
+All `/admin/*` routes require an active account **and** a permission in the
+record's organization (#51; this replaces the legacy "active account only" policy):
+
+- Inquiries and leases: `booking:read` for GET, `booking:write` for POST/PATCH.
+- Units and tour services: `property:read` for GET, `property:write` for POST/PATCH/DELETE.
+- Single-record routes look the record up first (404 if missing), then check the
+  permission in that record's organization (403 if missing).
+- List routes return only records from organizations where the caller holds the
+  read permission. A caller holding it in no organization gets 403, never an empty list.
+- POST `/admin/services` keeps the gaoji-house/first-organization fallback, then
+  checks `property:write` in the chosen organization.
+- `system:admin` passes every check, in the organizations where the account holds it
+  (same rule as every other permission check; see Authentication).
+
+No new permissions or roles were added. Run `grant-owner` for the real admin before
+deploying this change (see README deploy checklist).
 
 | Method/path | Request/query | Success / meaningful errors |
 | --- | --- | --- |

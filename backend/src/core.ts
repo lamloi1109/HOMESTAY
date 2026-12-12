@@ -79,6 +79,21 @@ export async function requirePermission(ctx: AppContext, user: User, orgId: stri
   }
 }
 
+/** Organizations where the user holds `permission` (or `system:admin`) through a membership. */
+export async function permittedOrgIds(ctx: AppContext, user: User, permission: string): Promise<string[]> {
+  const { rows } = await ctx.pool.query<{ org_id: string }>(
+    `SELECT m.org_id FROM user_org_roles m JOIN roles r ON r.id=m.role_id
+     WHERE m.user_id=$1 AND (r.permissions ? $2 OR r.permissions ? 'system:admin')`, [user.id, permission]);
+  return rows.map(row => row.org_id);
+}
+
+/** List routes: the orgs whose records the user may see; 403 when there are none. */
+export async function requireAnyOrg(ctx: AppContext, user: User, permission: string): Promise<string[]> {
+  const orgIds = await permittedOrgIds(ctx, user, permission);
+  if (!orgIds.length) throw new HttpError(403, `Thiếu quyền ${permission} trong org này`);
+  return orgIds;
+}
+
 export async function transaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {

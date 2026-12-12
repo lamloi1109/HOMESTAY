@@ -36,13 +36,15 @@ export function registerBookings(app: Express, ctx: AppContext): void {
   app.get('/api/v1/bookings/:code', asyncRoute(async (req, res) => {
     res.json(bookingResponse(await getBookingByCode(ctx.pool, validate(z.string(), req.params.code))));
   }));
-  for (const action of ['confirm', 'cancel'] as const) {
-    app.post(`/api/v1/bookings/:booking_id/${action}`, asyncRoute(async (req, res) => {
+  const routes = { confirm: 'confirm', cancel: 'cancel', 'check-in': 'check_in', 'check-out': 'check_out' } as const;
+  for (const [path, action] of Object.entries(routes)) {
+    app.post(`/api/v1/bookings/:booking_id/${path}`, asyncRoute(async (req, res) => {
       const user = await requireUser(ctx, req);
       const id = validate(uuid, req.params.booking_id);
       const body = validate(transitionSchema, req.body);
       const booking = await getBooking(ctx.pool, id);
-      if (action === 'confirm' || booking.user_id !== user.id) {
+      // Only cancel lets the guest act on their own booking; every other step is staff work.
+      if (action !== 'cancel' || booking.user_id !== user.id) {
         await requirePermission(ctx, user, booking.org_id, 'booking:write');
       }
       const updated = await transitionBooking(ctx.pool, id, body.version, action);

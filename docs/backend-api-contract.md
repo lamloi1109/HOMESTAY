@@ -72,6 +72,8 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | GET `/bookings/:code` | Public | Case-insensitive booking code | 200 Booking; 404 missing code |
 | POST `/bookings/:booking_id/confirm` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/state/expired hold |
 | POST `/bookings/:booking_id/cancel` | Booking's account holder or `booking:write` in org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/invalid state |
+| POST `/bookings/:booking_id/check-in` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`checked_in`, version+1); only from `confirmed` and when today in Asia/Ho_Chi_Minh is on or after `check_in`; 404 missing; 409 stale version/invalid state, or `chưa tới ngày nhận phòng` before the arrival date |
+| POST `/bookings/:booking_id/check-out` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`checked_out`, version+1); only from `checked_in`; nights from today (Vietnam time) onward are released, so an early departure frees the room; 404 missing; 409 stale version/invalid state |
 | GET `/orgs/:org_id/bookings` | `booking:read` in org | Optional `status` alias | 200 Booking list, creation descending, maximum 200 |
 | GET `/rooms/:room_id/availability` | Public | Required `from`,`to` dates | 200 `{room_id,date_from,date_to,unavailable_nights}`; nonexistent room gives empty nights |
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |

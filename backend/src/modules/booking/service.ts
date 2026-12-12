@@ -114,16 +114,35 @@ export async function getBookingByCode(pool: Pool, code: string): Promise<Bookin
   if (!booking) throw new HttpError(404, 'Không tìm thấy booking');
   return booking;
 }
-export async function transitionBooking(pool: Pool, id: string, expectedVersion: number, action: 'confirm' | 'cancel'): Promise<BookingRecord> {
+export type BookingAction = 'confirm' | 'cancel' | 'check_in' | 'check_out';
+const STALE = 'booking đã bị thay đổi bởi thao tác khác (version/status không khớp)';
+/** Today's date where the homestay operates; check-in eligibility is judged in Vietnam time. */
+export const vietnamDateOf = (timestamp: string) => `((${timestamp}) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
+export const vietnamToday = vietnamDateOf('clock_timestamp()');
+const transitions: Record<BookingAction, { to: string; from: string[]; guard?: string }> = {
+  confirm: { to: 'confirmed', from: ['pending'], guard: 'AND expires_at >= clock_timestamp()' },
+  cancel: { to: 'cancelled', from: ['pending', 'confirmed'] },
+  check_in: { to: 'checked_in', from: ['confirmed'], guard: `AND check_in <= ${vietnamToday}` },
+  check_out: { to: 'checked_out', from: ['checked_in'] },
+};
+export async function transitionBooking(pool: Pool, id: string, expectedVersion: number, action: BookingAction): Promise<BookingRecord> {
   return transaction(pool, async db => {
-    const confirm = action === 'confirm';
+    const rule = transitions[action];
     const result = await db.query<BookingRecord>(`
       UPDATE bookings SET status=$3,version=version+1,expires_at=NULL,updated_at=now()
       WHERE id=$1 AND version=$2 AND status=ANY($4::booking_status[])
-      ${confirm ? 'AND expires_at >= clock_timestamp()' : ''} RETURNING ${bookingFields}`,
-    [id, expectedVersion, confirm ? 'confirmed' : 'cancelled', confirm ? ['pending'] : ['pending', 'confirmed']]);
-    if (!result.rows[0]) throw new HttpError(409, 'booking đã bị thay đổi bởi thao tác khác (version/status không khớp)');
-    if (!confirm) await db.query('DELETE FROM booking_nights WHERE booking_id=$1', [id]);
+      ${rule.guard ?? ''} RETURNING ${bookingFields}`,
+    [id, expectedVersion, rule.to, rule.from]);
+    if (!result.rows[0]) {
+      if (action === 'check_in') {
+        const early = await db.query(`SELECT 1 FROM bookings WHERE id=$1 AND version=$2 AND status='confirmed' AND check_in > ${vietnamToday}`, [id, expectedVersion]);
+        if (early.rows.length) throw new HttpError(409, 'chưa tới ngày nhận phòng');
+      }
+      throw new HttpError(409, STALE);
+    }
+    if (action === 'cancel') await db.query('DELETE FROM booking_nights WHERE booking_id=$1', [id]);
+    // Leaving early frees tonight and later nights so the room can be sold again.
+    if (action === 'check_out') await db.query(`DELETE FROM booking_nights WHERE booking_id=$1 AND night >= ${vietnamToday}`, [id]);
     return result.rows[0];
   });
 }

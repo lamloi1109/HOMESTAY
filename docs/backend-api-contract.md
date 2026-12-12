@@ -21,6 +21,7 @@ return 401 for protected endpoints; organization permission failures return 403.
 | POST `/auth/register` | Public | `email`, `password` (8–128), `full_name` (1–255), optional nullable `phone` (≤32) | 201 User; 409 duplicate normalized email |
 | POST `/auth/login` | Public | `email`, `password` | 200 `{access_token,token_type:"bearer"}`; 401 unknown, inactive or wrong-password account |
 | GET `/auth/me` | Active account | — | 200 User |
+| GET `/auth/me/orgs` | Active account | — | 200 `[{org_id,slug,name,role_code,permissions}]` memberships of the caller with the role's permission codes, oldest first; `[]` without membership |
 | POST `/orgs` | Active account | `name`, `slug` (1–255, lowercase letters/digits/hyphens) | 201 `{id,name,slug}`, with owner membership created atomically; 409 slug duplicate; 500 missing seeded owner role |
 | POST `/orgs/:org_id/members` | `org:manage` in org | `email`, `role_code` | 201 `{user_id,org_id,role}`; replaces an existing membership's role; 404 user; 422 role |
 | GET `/orgs/:org_id/revenue` | `revenue:read` in org | — | 200 `{org_id,room_revenue,currency:"VND"}` from ledger credits to `room_revenue` |
@@ -71,15 +72,27 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | GET `/bookings/:code` | Public | Case-insensitive booking code | 200 Booking; 404 missing code |
 | POST `/bookings/:booking_id/confirm` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/state/expired hold |
 | POST `/bookings/:booking_id/cancel` | Booking's account holder or `booking:write` in org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/invalid state |
+| POST `/bookings/:booking_id/check-in` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`checked_in`, version+1); only from `confirmed` and when today in Asia/Ho_Chi_Minh is on or after `check_in`; 404 missing; 409 stale version/invalid state, or `chưa tới ngày nhận phòng` before the arrival date |
+| POST `/bookings/:booking_id/check-out` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`checked_out`, version+1); only from `checked_in`; nights from today (Vietnam time) onward are released, so an early departure frees the room; 404 missing; 409 stale version/invalid state |
+| POST `/bookings/:booking_id/mark-paid` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`confirmed`, expiry cleared, version+1) and, in the same transaction, a payment row `provider=manual,status=success`, amount = booking total, booking currency; only from `pending` with an unexpired hold; 404 missing; 409 expired hold, existing payment, stale version or invalid state (no partial writes) |
 | GET `/orgs/:org_id/bookings` | `booking:read` in org | Optional `status` alias | 200 Booking list, creation descending, maximum 200 |
+| GET `/orgs/:org_id/calendar` | `booking:read` in org | Required `from`,`to` dates; nights `[from,to)`, 1–62 days | 200 `{org_id,from,to,rooms,bookings}`. `rooms`: every room of the org `{id,code,status,room_type:{id,name},property:{id,name}}` sorted by property name then code. `bookings`: Booking projection plus `guest_phone`, for `pending` (unexpired hold), `confirmed` and `checked_in` stays with `check_in < to AND check_out > from`, sorted by check-in; 422 missing/invalid dates or range outside 1–62 days |
 | GET `/rooms/:room_id/availability` | Public | Required `from`,`to` dates | 200 `{room_id,date_from,date_to,unavailable_nights}`; nonexistent room gives empty nights |
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |
-| POST `/internal/expire-bookings` | Public (legacy scheduler policy) | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain |
+| POST `/internal/expire-bookings` | Header `X-Internal-Token` equal to `HOMESTAY_INTERNAL_TOKEN` | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain; 404 when no token is configured; 401 missing/wrong token |
+
+Owner notifications: when `HOMESTAY_TELEGRAM_BOT_TOKEN` and `HOMESTAY_TELEGRAM_CHAT_ID`
+are both set, the backend sends a plain-text Vietnamese Telegram message after a new
+inquiry, a new booking hold, a booking becoming paid/confirmed (`mark-paid` or manual
+`confirm`), and a cancellation.
+Expired holds send nothing. Sending is fire-and-forget: a Telegram failure is logged and
+never changes the HTTP response.
 
 Booking projection: `id,code,org_id,property_id,room_id,guest_name,guest_email,
 check_in,check_out,num_guests,status,expires_at,version,total_amount,currency`.
 Enums: `pending,confirmed,checked_in,checked_out,cancelled,expired`.
-Stay nights are half-open `[check_in,check_out)`. Holds default to 15 minutes and
+The backend process also expires stale holds every 60 seconds by itself.
+Stay nights are half-open `[check_in,check_out)`. Holds default to 15 minutes (production sets 60) and
 maximum stay defaults to 30 nights; both are configuration. Pricing uses the
 room-type base price with each date's override, accumulated without binary-float
 money arithmetic. Codes retain `BK` plus eight unambiguous uppercase characters.
@@ -106,11 +119,22 @@ stages: `new,talking,hold,won,lost`.
 
 ## Administrative operations
 
-All `/admin/*` routes historically require an active account **only**, with no
-organization permission filter. This includes accounts without a membership.
-This documented compatibility policy is retained; security-policy changes require
-separate scope. Public catalog writes and booking management still enforce their
-organization permissions independently.
+All `/admin/*` routes require an active account **and** a permission in the
+record's organization (#51; this replaces the legacy "active account only" policy):
+
+- Inquiries and leases: `booking:read` for GET, `booking:write` for POST/PATCH.
+- Units and tour services: `property:read` for GET, `property:write` for POST/PATCH/DELETE.
+- Single-record routes look the record up first (404 if missing), then check the
+  permission in that record's organization (403 if missing).
+- List routes return only records from organizations where the caller holds the
+  read permission. A caller holding it in no organization gets 403, never an empty list.
+- POST `/admin/services` keeps the gaoji-house/first-organization fallback, then
+  checks `property:write` in the chosen organization.
+- `system:admin` passes every check, in the organizations where the account holds it
+  (same rule as every other permission check; see Authentication).
+
+No new permissions or roles were added. Run `grant-owner` for the real admin before
+deploying this change (see README deploy checklist).
 
 | Method/path | Request/query | Success / meaningful errors |
 | --- | --- | --- |

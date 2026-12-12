@@ -91,8 +91,9 @@ database backup and routing rollback before scheduling one.
    service with runtime credentials and check `GET /health`.
 5. Verify login, catalog, images, guest checkout, booking lookup and an allowed
    staff operation through the actual proxy. Run the frontend smoke check
-   against the real API, then resume the repeatable
-   `POST /api/v1/internal/expire-bookings` schedule.
+   against the real API. Hold expiry now runs inside the backend every minute;
+   an external `POST /api/v1/internal/expire-bookings` schedule is optional and
+   must send `X-Internal-Token` (see README deploy checklist).
 6. Monitor HTTP errors, booking conflicts, expiry processing and PostgreSQL
    connections. Retain the previous release until the observation period ends.
 

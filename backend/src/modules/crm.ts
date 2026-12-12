@@ -1,8 +1,9 @@
-import type { Express, RequestHandler } from 'express';
+import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
-import { type AppContext, asyncRoute, HttpError, requireUser, validate } from '../core.js';
+import { type AppContext, asyncRoute, HttpError, requireAnyOrg, requirePermission, requireUser, validate, type User } from '../core.js';
 import { dateOnly, getProperty, insertRow, money, optionalText, propertyDetail, propertyFields, unitUpdate, updateRow, uuid } from './catalog.js';
 import type { StorageService } from './storage.js';
+import { publish } from '../notifier.js';
 
 const channel = z.enum(['zalo', 'phone', 'web_form', 'wechat', 'email']);
 const stage = z.enum(['new', 'talking', 'hold', 'won', 'lost']);
@@ -46,10 +47,15 @@ export class CrmService {
     else if (data.unit_code) prop = (await this.ctx.pool.query('SELECT id,org_id FROM properties WHERE unit_code=$1', [data.unit_code])).rows[0];
     const orgId = prop?.org_id ?? await defaultOrg(this.ctx, 500, 'Chưa cấu hình tổ chức Gaoji House trong hệ thống.');
     const row = await insertRow(this.ctx.pool, 'inquiries', {org_id: orgId, property_id: prop?.id ?? null, guest_name: data.guest_name.trim(), phone: data.phone.trim(), zalo: data.zalo ? data.zalo.trim() : data.phone.trim(), email: data.email ? data.email.trim() : null, checkin_date: data.checkin_date ?? null, rental_term: data.rental_term ?? null, guest_count: data.guest_count, note: data.note ?? null, channel: data.channel, stage: 'new'});
+    publish(this.ctx.notifier, async () => {
+      const inquiry = await inquiryById(this.ctx, row.id);
+      return {type: 'inquiry_created', guest_name: inquiry.guest_name, phone: inquiry.phone, zalo: inquiry.zalo,
+        unit_code: inquiry.unit_code, property_name: inquiry.property_name, checkin_date: inquiry.checkin_date, channel: inquiry.channel};
+    });
     return {success: true, message: 'Yêu cầu của bạn đã được tiếp nhận thành công. Gao Ji House sẽ liên hệ phản hồi qua Zalo / Số điện thoại trong vòng 2 giờ.', inquiry_id: row.id};
   }
-  async listInquiries(q: z.infer<typeof inquiryQuery>) {
-    const params: unknown[] = []; const conditions: string[] = [];
+  async listInquiries(user: User, q: z.infer<typeof inquiryQuery>) {
+    const params: unknown[] = [await requireAnyOrg(this.ctx, user, 'booking:read')]; const conditions: string[] = ['i.org_id=ANY($1::uuid[])'];
     if (q.stage) {params.push(q.stage); conditions.push(`i.stage=$${params.length}`);}
     if (q.channel) {params.push(q.channel); conditions.push(`i.channel=$${params.length}`);}
     if (q.search?.trim()) {params.push(`%${q.search.trim()}%`); conditions.push(`(i.guest_name ILIKE $${params.length} OR i.phone ILIKE $${params.length} OR i.zalo ILIKE $${params.length} OR i.email ILIKE $${params.length})`);}
@@ -57,51 +63,69 @@ export class CrmService {
     const query = `${inquirySelect}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''} ORDER BY i.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`;
     return (await this.ctx.pool.query(query, params)).rows;
   }
-  async getInquiry(id: string) {
-    return inquiryById(this.ctx, id);
+  async getInquiry(user: User, id: string) {
+    const row = await inquiryById(this.ctx, id);
+    await requirePermission(this.ctx, user, row.org_id, 'booking:read');
+    return row;
   }
-  async updateInquiry(id: string, body: z.infer<typeof inquiryUpdate>) {
-    await inquiryById(this.ctx, id);
+  async updateInquiry(user: User, id: string, body: z.infer<typeof inquiryUpdate>) {
+    const current = await inquiryById(this.ctx, id);
+    await requirePermission(this.ctx, user, current.org_id, 'booking:write');
     // Unlike other PATCH schemas, legacy inquiry updates intentionally ignore explicit nulls.
     const updates = Object.fromEntries(Object.entries(body).filter(([, value]) => value !== null));
     await updateRow(this.ctx.pool, 'inquiries', id, updates); return inquiryById(this.ctx, id);
   }
-  async listUnits() {
-    return (await this.ctx.pool.query(`SELECT ${propertyFields} FROM properties ORDER BY unit_code ASC NULLS LAST,created_at ASC`)).rows;
+  async listUnits(user: User) {
+    const orgIds = await requireAnyOrg(this.ctx, user, 'property:read');
+    return (await this.ctx.pool.query(`SELECT ${propertyFields} FROM properties WHERE org_id=ANY($1::uuid[]) ORDER BY unit_code ASC NULLS LAST,created_at ASC`, [orgIds])).rows;
   }
-  async getUnit(id: string) {
+  async getUnit(user: User, id: string) {
+    const prop = await getProperty(this.ctx, id, unitMissing);
+    await requirePermission(this.ctx, user, prop.org_id, 'property:read');
     return propertyDetail(this.ctx, id, this.storage, unitMissing);
   }
-  async updateUnit(id: string, body: z.infer<typeof unitUpdate>) {
-    await getProperty(this.ctx, id, unitMissing);
+  async updateUnit(user: User, id: string, body: z.infer<typeof unitUpdate>) {
+    const prop = await getProperty(this.ctx, id, unitMissing);
+    await requirePermission(this.ctx, user, prop.org_id, 'property:write');
     return updateRow(this.ctx.pool, 'properties', id, body, propertyFields);
   }
   async listPublicServices(category?: string) {
     return (await this.ctx.pool.query(`SELECT ${serviceFields} FROM tour_services WHERE is_active=true${category ? ' AND category=$1' : ''} ORDER BY sort_order ASC,created_at ASC`, category ? [category] : [])).rows;
   }
-  async listServices() {
-    return (await this.ctx.pool.query(`SELECT ${serviceFields} FROM tour_services ORDER BY sort_order ASC,created_at ASC`)).rows;
+  async listServices(user: User) {
+    const orgIds = await requireAnyOrg(this.ctx, user, 'property:read');
+    return (await this.ctx.pool.query(`SELECT ${serviceFields} FROM tour_services WHERE org_id=ANY($1::uuid[]) ORDER BY sort_order ASC,created_at ASC`, [orgIds])).rows;
   }
-  async createService(body: z.infer<typeof serviceCreate>) {
+  async createService(user: User, body: z.infer<typeof serviceCreate>) {
     const orgId = await defaultOrg(this.ctx, 400, 'Tổ chức chưa tồn tại');
+    await requirePermission(this.ctx, user, orgId, 'property:write');
     return await insertRow(this.ctx.pool, 'tour_services', {org_id: orgId, ...body, description: body.description ?? null, icon: body.icon ?? null}, serviceFields);
   }
-  async updateService(id: string, body: z.infer<typeof serviceUpdate>) {
-    if (!(await this.ctx.pool.query('SELECT id FROM tour_services WHERE id=$1', [id])).rowCount) throw new HttpError(404, 'Dịch vụ không tồn tại');
+  private async authorizeService(user: User, id: string) {
+    const row = (await this.ctx.pool.query('SELECT org_id FROM tour_services WHERE id=$1', [id])).rows[0];
+    if (!row) throw new HttpError(404, 'Dịch vụ không tồn tại');
+    await requirePermission(this.ctx, user, row.org_id, 'property:write');
+  }
+  async updateService(user: User, id: string, body: z.infer<typeof serviceUpdate>) {
+    await this.authorizeService(user, id);
     return await updateRow(this.ctx.pool, 'tour_services', id, body, serviceFields);
   }
-  async deleteService(id: string) {
+  async deleteService(user: User, id: string) {
+    await this.authorizeService(user, id);
     const result = await this.ctx.pool.query('DELETE FROM tour_services WHERE id=$1', [id]); if (!result.rowCount) throw new HttpError(404, 'Dịch vụ không tồn tại');
   }
-  async listLeases(expiringDays?: number) {
-    return (await this.ctx.pool.query(`${leaseSelect}${expiringDays !== undefined ? ` WHERE (l.end_date-${utcToday}) BETWEEN 0 AND $1` : ''} ORDER BY l.end_date ASC`, expiringDays !== undefined ? [expiringDays] : [])).rows;
+  async listLeases(user: User, expiringDays?: number) {
+    const orgIds = await requireAnyOrg(this.ctx, user, 'booking:read');
+    return (await this.ctx.pool.query(`${leaseSelect} WHERE l.org_id=ANY($1::uuid[])${expiringDays !== undefined ? ` AND (l.end_date-${utcToday}) BETWEEN 0 AND $2` : ''} ORDER BY l.end_date ASC`, expiringDays !== undefined ? [orgIds, expiringDays] : [orgIds])).rows;
   }
-  async createLease(body: z.infer<typeof leaseCreate>) {
+  async createLease(user: User, body: z.infer<typeof leaseCreate>) {
     const prop = await getProperty(this.ctx, body.property_id, unitMissing);
+    await requirePermission(this.ctx, user, prop.org_id, 'booking:write');
     const row = await insertRow(this.ctx.pool, 'leases', {org_id: prop.org_id, ...body, phone: body.phone ?? null, note: body.note ?? null}); return leaseById(this.ctx, row.id);
   }
-  async updateLease(id: string, body: z.infer<typeof leaseUpdate>) {
-    await leaseById(this.ctx, id);
+  async updateLease(user: User, id: string, body: z.infer<typeof leaseUpdate>) {
+    const current = await leaseById(this.ctx, id);
+    await requirePermission(this.ctx, user, current.org_id, 'booking:write');
     await updateRow(this.ctx.pool, 'leases', id, body); return leaseById(this.ctx, id);
   }
 }
@@ -115,48 +139,53 @@ export function registerCrm(app: Express, ctx: AppContext, storage: StorageServi
     const q = validate(z.object({category: z.string().optional()}), req.query);
     res.json(await service.listPublicServices(q.category));
   }));
-  // Legacy admin policy is active-account access without organization permission filters.
-  // A stricter authorization policy must be introduced in a separate change.
+  // Every admin route requires a permission in the record's organization (#51).
+  // Lists contain only organizations where the caller holds the read permission.
   // Applied per matched route so unknown admin paths still return 404, as in FastAPI.
-  const admin: RequestHandler = (req, _res, next) => { requireUser(ctx, req).then(() => next(), next); };
-  app.get(`${prefix}/admin/inquiries`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.listInquiries(validate(inquiryQuery, req.query)));
+  const admin = (handler: (user: User, req: Request, res: Response) => Promise<unknown>) =>
+    asyncRoute(async (req, res) => handler(await requireUser(ctx, req), req, res));
+  app.get(`${prefix}/admin/inquiries`, admin(async (user, req, res) => {
+    res.json(await service.listInquiries(user, validate(inquiryQuery, req.query)));
   }));
-  app.get(`${prefix}/admin/inquiries/:inquiry_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.getInquiry(validate(uuid, req.params.inquiry_id)));
+  app.get(`${prefix}/admin/inquiries/:inquiry_id`, admin(async (user, req, res) => {
+    res.json(await service.getInquiry(user, validate(uuid, req.params.inquiry_id)));
   }));
-  app.patch(`${prefix}/admin/inquiries/:inquiry_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.updateInquiry(validate(uuid, req.params.inquiry_id), validate(inquiryUpdate, req.body)));
+  app.patch(`${prefix}/admin/inquiries/:inquiry_id`, admin(async (user, req, res) => {
+    const id = validate(uuid, req.params.inquiry_id);
+    res.json(await service.updateInquiry(user, id, validate(inquiryUpdate, req.body)));
   }));
-  app.get(`${prefix}/admin/units`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.listUnits());
+  app.get(`${prefix}/admin/units`, admin(async (user, _req, res) => {
+    res.json(await service.listUnits(user));
   }));
-  app.get(`${prefix}/admin/units/:property_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.getUnit(validate(uuid, req.params.property_id)));
+  app.get(`${prefix}/admin/units/:property_id`, admin(async (user, req, res) => {
+    res.json(await service.getUnit(user, validate(uuid, req.params.property_id)));
   }));
-  app.patch(`${prefix}/admin/units/:property_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.updateUnit(validate(uuid, req.params.property_id), validate(unitUpdate, req.body)));
+  app.patch(`${prefix}/admin/units/:property_id`, admin(async (user, req, res) => {
+    const id = validate(uuid, req.params.property_id);
+    res.json(await service.updateUnit(user, id, validate(unitUpdate, req.body)));
   }));
-  app.get(`${prefix}/admin/services`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.listServices());
+  app.get(`${prefix}/admin/services`, admin(async (user, _req, res) => {
+    res.json(await service.listServices(user));
   }));
-  app.post(`${prefix}/admin/services`, admin, asyncRoute(async (req, res) => {
-    res.status(201).json(await service.createService(validate(serviceCreate, req.body)));
+  app.post(`${prefix}/admin/services`, admin(async (user, req, res) => {
+    res.status(201).json(await service.createService(user, validate(serviceCreate, req.body)));
   }));
-  app.patch(`${prefix}/admin/services/:service_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.updateService(validate(uuid, req.params.service_id), validate(serviceUpdate, req.body)));
+  app.patch(`${prefix}/admin/services/:service_id`, admin(async (user, req, res) => {
+    const id = validate(uuid, req.params.service_id);
+    res.json(await service.updateService(user, id, validate(serviceUpdate, req.body)));
   }));
-  app.delete(`${prefix}/admin/services/:service_id`, admin, asyncRoute(async (req, res) => {
-    await service.deleteService(validate(uuid, req.params.service_id)); res.status(204).end();
+  app.delete(`${prefix}/admin/services/:service_id`, admin(async (user, req, res) => {
+    await service.deleteService(user, validate(uuid, req.params.service_id)); res.status(204).end();
   }));
-  app.get(`${prefix}/admin/leases`, admin, asyncRoute(async (req, res) => {
+  app.get(`${prefix}/admin/leases`, admin(async (user, req, res) => {
     const q = validate(z.object({expiring_days: queryInt.optional()}), req.query);
-    res.json(await service.listLeases(q.expiring_days));
+    res.json(await service.listLeases(user, q.expiring_days));
   }));
-  app.post(`${prefix}/admin/leases`, admin, asyncRoute(async (req, res) => {
-    res.status(201).json(await service.createLease(validate(leaseCreate, req.body)));
+  app.post(`${prefix}/admin/leases`, admin(async (user, req, res) => {
+    res.status(201).json(await service.createLease(user, validate(leaseCreate, req.body)));
   }));
-  app.patch(`${prefix}/admin/leases/:lease_id`, admin, asyncRoute(async (req, res) => {
-    res.json(await service.updateLease(validate(uuid, req.params.lease_id), validate(leaseUpdate, req.body)));
+  app.patch(`${prefix}/admin/leases/:lease_id`, admin(async (user, req, res) => {
+    const id = validate(uuid, req.params.lease_id);
+    res.json(await service.updateLease(user, id, validate(leaseUpdate, req.body)));
   }));
 }

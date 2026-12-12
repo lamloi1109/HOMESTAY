@@ -1,6 +1,7 @@
 ﻿import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { HttpError, transaction } from '../../core.js';
+import type { BookingNotice } from '../../notifier.js';
 
 export interface BookingInput {
   room_id: string;
@@ -113,18 +114,58 @@ export async function getBookingByCode(pool: Pool, code: string): Promise<Bookin
   if (!booking) throw new HttpError(404, 'Không tìm thấy booking');
   return booking;
 }
-export async function transitionBooking(pool: Pool, id: string, expectedVersion: number, action: 'confirm' | 'cancel'): Promise<BookingRecord> {
+export type BookingAction = 'confirm' | 'cancel' | 'check_in' | 'check_out';
+const STALE = 'booking đã bị thay đổi bởi thao tác khác (version/status không khớp)';
+/** Today's date where the homestay operates; check-in eligibility is judged in Vietnam time. */
+export const vietnamDateOf = (timestamp: string) => `((${timestamp}) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
+export const vietnamToday = vietnamDateOf('clock_timestamp()');
+const transitions: Record<BookingAction, { to: string; from: string[]; guard?: string }> = {
+  confirm: { to: 'confirmed', from: ['pending'], guard: 'AND expires_at >= clock_timestamp()' },
+  cancel: { to: 'cancelled', from: ['pending', 'confirmed'] },
+  check_in: { to: 'checked_in', from: ['confirmed'], guard: `AND check_in <= ${vietnamToday}` },
+  check_out: { to: 'checked_out', from: ['checked_in'] },
+};
+export async function transitionBooking(pool: Pool, id: string, expectedVersion: number, action: BookingAction): Promise<BookingRecord> {
   return transaction(pool, async db => {
-    const confirm = action === 'confirm';
+    const rule = transitions[action];
     const result = await db.query<BookingRecord>(`
       UPDATE bookings SET status=$3,version=version+1,expires_at=NULL,updated_at=now()
       WHERE id=$1 AND version=$2 AND status=ANY($4::booking_status[])
-      ${confirm ? 'AND expires_at >= clock_timestamp()' : ''} RETURNING ${bookingFields}`,
-    [id, expectedVersion, confirm ? 'confirmed' : 'cancelled', confirm ? ['pending'] : ['pending', 'confirmed']]);
-    if (!result.rows[0]) throw new HttpError(409, 'booking đã bị thay đổi bởi thao tác khác (version/status không khớp)');
-    if (!confirm) await db.query('DELETE FROM booking_nights WHERE booking_id=$1', [id]);
+      ${rule.guard ?? ''} RETURNING ${bookingFields}`,
+    [id, expectedVersion, rule.to, rule.from]);
+    if (!result.rows[0]) {
+      if (action === 'check_in') {
+        const early = await db.query(`SELECT 1 FROM bookings WHERE id=$1 AND version=$2 AND status='confirmed' AND check_in > ${vietnamToday}`, [id, expectedVersion]);
+        if (early.rows.length) throw new HttpError(409, 'chưa tới ngày nhận phòng');
+      }
+      throw new HttpError(409, STALE);
+    }
+    if (action === 'cancel') await db.query('DELETE FROM booking_nights WHERE booking_id=$1', [id]);
+    // Leaving early frees tonight and later nights so the room can be sold again.
+    if (action === 'check_out') await db.query(`DELETE FROM booking_nights WHERE booking_id=$1 AND night >= ${vietnamToday}`, [id]);
     return result.rows[0];
   });
+}
+/** Owner saw the bank transfer: record a manual payment and confirm the hold, all or nothing. */
+export async function markBookingPaid(pool: Pool, id: string, expectedVersion: number): Promise<BookingRecord> {
+  try {
+    return await transaction(pool, async db => {
+      const result = await db.query<BookingRecord>(`
+        UPDATE bookings SET status='confirmed',version=version+1,expires_at=NULL,updated_at=now()
+        WHERE id=$1 AND version=$2 AND status='pending' AND expires_at >= clock_timestamp()
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE booking_id=$1) RETURNING ${bookingFields}`, [id, expectedVersion]);
+      const booking = result.rows[0];
+      if (!booking) throw new HttpError(409, 'booking không còn ở trạng thái giữ chỗ, đã hết hạn, đã có thanh toán hoặc version không khớp');
+      await db.query(`INSERT INTO payments(booking_id,provider,status,amount,currency) VALUES($1,'manual','success',$2,$3)`,
+        [id, booking.total_amount, booking.currency]);
+      return booking;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      throw new HttpError(409, 'booking đã có thanh toán');
+    }
+    throw error;
+  }
 }
 export async function expireBookings(pool: Pool): Promise<number> {
   return transaction(pool, db => expire(db));
@@ -141,4 +182,33 @@ export async function availableRooms(pool: Pool, roomTypeId: string, from: strin
   if (!(await pool.query('SELECT id FROM room_types WHERE id=$1', [roomTypeId])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
   if (from >= to) return [];
   return (await pool.query(`SELECT r.id,r.room_type_id,r.code,r.status FROM rooms r WHERE r.room_type_id=$1 AND r.status='active' AND NOT EXISTS (SELECT 1 FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id WHERE bn.room_id=r.id AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking}) ORDER BY r.code`, [roomTypeId, from, to])).rows;
+}
+
+/** Details the owner needs in a booking notification (room code, property, phone). */
+export async function loadBookingNotice(pool: Pool, id: string): Promise<BookingNotice | null> {
+  return (await pool.query<BookingNotice>(`SELECT b.code, b.guest_name, b.guest_phone, r.code AS room_code,
+    p.name AS property_name, b.check_in::text, b.check_out::text, b.total_amount::text, b.currency
+    FROM bookings b JOIN rooms r ON r.id=b.room_id JOIN properties p ON p.id=b.property_id WHERE b.id=$1`, [id])).rows[0] ?? null;
+}
+
+export const MAX_CALENDAR_DAYS = 62;
+/** Rooms of an org and the stays that hold any night in [from, to): what the admin calendar draws. */
+export async function bookingCalendar(pool: Pool, orgId: string, from: string, to: string) {
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
+  if (days < 1 || days > MAX_CALENDAR_DAYS) {
+    throw new HttpError(422, `Khoảng ngày phải từ 1 đến ${MAX_CALENDAR_DAYS} ngày (to sau from)`);
+  }
+  const rooms = await pool.query(`
+    SELECT r.id, r.code, r.status,
+      json_build_object('id', rt.id, 'name', rt.name) AS room_type,
+      json_build_object('id', p.id, 'name', p.name) AS property
+    FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id JOIN properties p ON p.id=rt.property_id
+    WHERE p.org_id=$1 ORDER BY p.name, p.id, r.code`, [orgId]);
+  const bookings = await pool.query(`
+    SELECT id, code, org_id, property_id, room_id, guest_name, guest_email, guest_phone,
+      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency
+    FROM bookings b
+    WHERE b.org_id=$1 AND b.check_in < $3::date AND b.check_out > $2::date AND ${holdingBooking}
+    ORDER BY b.check_in, b.code`, [orgId, from, to]);
+  return { org_id: orgId, from, to, rooms: rooms.rows, bookings: bookings.rows };
 }

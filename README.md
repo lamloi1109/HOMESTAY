@@ -69,6 +69,28 @@ NODE_ENV=production npm start
 ```
 
 Trên PowerShell, đặt `$env:NODE_ENV='production'` trước `npm start`.
+
+### Checklist deploy: vận hành booking (#49)
+
+Làm theo đúng thứ tự, trong cùng một lần release:
+
+1. **Cấp role owner cho tài khoản admin thật trước khi đổi phân quyền.** Từ bản này,
+   route `/admin/*` yêu cầu quyền trong org; tài khoản không có membership sẽ bị 403.
+   ```bash
+   cd backend
+   node dist/db/grant-owner.js <email-admin> [org_slug=gaoji-house]
+   # môi trường dev: npm run grant-owner -- <email-admin>
+   ```
+   Lệnh chạy lại nhiều lần vẫn an toàn; không hạ quyền tài khoản đang là `admin`.
+   Email hoặc org không tồn tại thì thoát với mã khác 0.
+2. **Đặt biến môi trường production:** `HOMESTAY_BOOKING_HOLD_MINUTES=60` (khách có thời gian
+   chuyển khoản; code vẫn mặc định 15) và `HOMESTAY_INTERNAL_TOKEN=<chuỗi ngẫu nhiên dài>`.
+   Nếu còn scheduler ngoài gọi `POST /api/v1/internal/expire-bookings`, thêm header
+   `X-Internal-Token` cho nó, hoặc tắt scheduler vì backend đã tự chạy expiry mỗi phút.
+3. **Báo Telegram cho chủ nhà (tùy chọn):** tạo bot với @BotFather, thêm bot vào chat/nhóm
+   nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
+   trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
+   hỏng request của khách.
 `backend/Procfile`, `railpack.json` và `Dockerfile` dùng Node; không cần Python
 trong runtime. Với Railpack, root là `backend`, build command `npm run build`,
 start command `npm start`. Với Docker, build bằng `docker build -t homestay-api backend`.
@@ -96,10 +118,12 @@ Ba lớp chống đặt trùng được giữ nguyên trong cùng transaction/co
 3. Ràng buộc database `UNIQUE(room_id, night)`.
 
 Giá tính bằng PostgreSQL NUMERIC và cộng số nguyên chính xác, trả tiền dưới dạng chuỗi.
-Hold mặc định 15 phút, tối đa 30 đêm (có thể cấu hình). Scheduler hiện có tiếp tục gọi
-`POST /api/v1/internal/expire-bookings` mỗi phút; endpoint idempotent.
+Hold mặc định 15 phút, tối đa 30 đêm (có thể cấu hình). Process backend tự thu hồi hold quá hạn
+mỗi 60 giây. `POST /api/v1/internal/expire-bookings` vẫn dùng được cho scheduler ngoài nhưng
+cần header `X-Internal-Token` khớp `HOMESTAY_INTERNAL_TOKEN`; không đặt biến này thì endpoint trả 404.
 Quyền quản lý tài sản/booking/doanh thu dựa vào permission trong organization.
-API `/admin/*` giữ chính sách legacy: chỉ yêu cầu tài khoản active; thay đổi policy là scope riêng.
+API `/admin/*` cũng yêu cầu permission trong org của bản ghi (`booking:*` cho yêu cầu tư vấn/hợp đồng,
+`property:*` cho căn hộ/dịch vụ); danh sách chỉ trả bản ghi thuộc org mà tài khoản có quyền đọc.
 
 ## Ảnh và Cloudflare R2
 

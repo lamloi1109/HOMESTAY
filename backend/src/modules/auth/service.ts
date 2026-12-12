@@ -49,7 +49,7 @@ export async function createOrganization(ctx: AppContext, user: User, input: {na
   });
 }
 
-export async function addMember(ctx: AppContext, orgId: string, email: string, roleCode: string) {
+export async function addMember(ctx: Pick<AppContext, 'pool'>, orgId: string, email: string, roleCode: string) {
   const { rows: [target] } = await ctx.pool.query('SELECT id FROM users WHERE email=$1', [email.toLowerCase()]);
   if (!target) throw new HttpError(404, 'User chưa đăng ký tài khoản');
   const { rows: [role] } = await ctx.pool.query('SELECT id,code FROM roles WHERE code=$1', [roleCode]);
@@ -57,4 +57,24 @@ export async function addMember(ctx: AppContext, orgId: string, email: string, r
   await ctx.pool.query(`INSERT INTO user_org_roles(user_id,org_id,role_id) VALUES($1,$2,$3)
     ON CONFLICT(user_id,org_id) DO UPDATE SET role_id=EXCLUDED.role_id,updated_at=now()`, [target.id, orgId, role.id]);
   return { user_id: target.id, org_id: orgId, role: role.code };
+}
+
+export async function listMyOrgs(ctx: Pick<AppContext, 'pool'>, user: User) {
+  return (await ctx.pool.query<{ org_id: string; slug: string; name: string; role_code: string; permissions: string[] }>(
+    `SELECT o.id AS org_id, o.slug, o.name, r.code AS role_code, r.permissions
+     FROM user_org_roles m JOIN organizations o ON o.id=m.org_id JOIN roles r ON r.id=m.role_id
+     WHERE m.user_id=$1 ORDER BY m.created_at, o.name`, [user.id])).rows;
+}
+
+/** One-off operator command: give an existing account the owner role in an organization. */
+export async function grantOwner(ctx: Pick<AppContext, 'pool'>, email: string, orgSlug = 'gaoji-house') {
+  const { rows: [org] } = await ctx.pool.query<{ id: string }>('SELECT id FROM organizations WHERE slug=$1', [orgSlug]);
+  if (!org) throw new HttpError(404, `Không tìm thấy org "${orgSlug}"`);
+  // Never demote a system admin (any role carrying system:admin) to owner; everything else becomes owner.
+  const { rows: [current] } = await ctx.pool.query<{ user_id: string; code: string; system_admin: boolean }>(
+    `SELECT m.user_id, r.code, r.permissions ? 'system:admin' AS system_admin
+     FROM user_org_roles m JOIN roles r ON r.id=m.role_id JOIN users u ON u.id=m.user_id
+     WHERE u.email=$1 AND m.org_id=$2`, [email.toLowerCase(), org.id]);
+  if (current?.system_admin) return { user_id: current.user_id, org_id: org.id, role: current.code };
+  return addMember(ctx, org.id, email, 'owner');
 }

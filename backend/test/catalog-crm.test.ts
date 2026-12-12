@@ -81,7 +81,7 @@ test('public inquiries and administrative CRM preserve matching, filtering, pagi
     assert.equal(create.body.success,true);
     const id = create.body.inquiry_id;
     assert.equal((await request(ctx.app).get('/api/v1/admin/inquiries')).status,401);
-    // Legacy admin APIs permit any authenticated active account, including staff.
+    // Staff hold booking:read/write in the inquiry's organization.
     const detail = await request(ctx.app).get(`/api/v1/admin/inquiries/${id}`).auth(f.staffToken,{type:'bearer'});
     assert.equal(detail.status,200,detail.text);
     assert.equal(detail.body.guest_name,'Visitor');
@@ -112,25 +112,29 @@ test('administrative units, tour services and lease workflows preserve money and
     const f = await seedFixture(ctx.pool);
     const unitPath = `/api/v1/admin/units/${f.propertyId}`;
     assert.equal((await request(ctx.app).get(unitPath)).status,401);
-    const unit = await request(ctx.app).patch(unitPath).auth(f.staffToken,{type:'bearer'}).send({price_monthly:'38000000',description:'Lease home',operational_status:'held'});
+    const unit = await request(ctx.app).patch(unitPath).auth(f.ownerToken,{type:'bearer'}).send({price_monthly:'38000000',description:'Lease home',operational_status:'held'});
     assert.equal(unit.status,200,unit.text);
     assert.equal(unit.body.price_monthly,'38000000');
-    const clear = await request(ctx.app).patch(unitPath).auth(f.staffToken,{type:'bearer'}).send({description:null});
+    const clear = await request(ctx.app).patch(unitPath).auth(f.ownerToken,{type:'bearer'}).send({description:null});
     assert.equal(clear.body.description,null);
     assert.equal(clear.body.price_monthly,'38000000');
-    const detail = await request(ctx.app).get(unitPath).auth(f.staffToken,{type:'bearer'});
+    const detail = await request(ctx.app).get(unitPath).auth(f.ownerToken,{type:'bearer'});
     assert.equal(detail.status,200,detail.text);
     assert.equal(detail.body.room_types[0].rooms[0].id,f.roomId);
-    const service = await request(ctx.app).post('/api/v1/admin/services').auth(f.staffToken,{type:'bearer'}).send({name:'Airport transfer',category:'Transport',price:'450000',sort_order:10});
+    const service = await request(ctx.app).post('/api/v1/admin/services').auth(f.ownerToken,{type:'bearer'}).send({name:'Airport transfer',category:'Transport',price:'450000',sort_order:10});
     assert.equal(service.status,201,service.text);
     assert.equal(service.body.price,'450000');
     assert.equal((await request(ctx.app).get('/api/v1/services').query({category:'Transport'})).body[0].id,service.body.id);
     const servicePath = `/api/v1/admin/services/${service.body.id}`;
-    assert.equal((await request(ctx.app).patch(servicePath).auth(f.staffToken,{type:'bearer'}).send({is_active:false,price:'500000'})).status,200);
+    // Staff can read the catalog but only property:write may change it.
+    assert.equal((await request(ctx.app).patch(servicePath).auth(f.staffToken,{type:'bearer'}).send({is_active:false})).status,403);
+    assert.equal((await request(ctx.app).patch(unitPath).auth(f.staffToken,{type:'bearer'}).send({description:'x'})).status,403);
+    assert.equal((await request(ctx.app).patch(servicePath).auth(f.ownerToken,{type:'bearer'}).send({is_active:false,price:'500000'})).status,200);
     assert.deepEqual((await request(ctx.app).get('/api/v1/services')).body,[]);
-    assert.equal((await request(ctx.app).get('/api/v1/admin/services').auth(f.staffToken,{type:'bearer'})).body[0].price,'500000');
-    assert.equal((await request(ctx.app).delete(servicePath).auth(f.staffToken,{type:'bearer'})).status,204);
-    assert.equal((await request(ctx.app).delete(servicePath).auth(f.staffToken,{type:'bearer'})).status,404);
+    assert.equal((await request(ctx.app).get('/api/v1/admin/services').auth(f.ownerToken,{type:'bearer'})).body[0].price,'500000');
+    assert.equal((await request(ctx.app).delete(servicePath).auth(f.staffToken,{type:'bearer'})).status,403);
+    assert.equal((await request(ctx.app).delete(servicePath).auth(f.ownerToken,{type:'bearer'})).status,204);
+    assert.equal((await request(ctx.app).delete(servicePath).auth(f.ownerToken,{type:'bearer'})).status,404);
     const today = new Date().toISOString().slice(0,10);
     const lease = await request(ctx.app).post('/api/v1/admin/leases').auth(f.staffToken,{type:'bearer'}).send({property_id:f.propertyId,guest_name:'Tenant',start_date:today,end_date:today,monthly_rent:'38000000'});
     assert.equal(lease.status,201,lease.text);
@@ -146,12 +150,12 @@ test('administrative units, tour services and lease workflows preserve money and
     assert.equal(expiring.status,200,expiring.text);
     assert.equal(expiring.body[0].id,lease.body.id);
     for (const badUnit of [{price_monthly:'1000000000000'},{sqm:2147483648},{operational_status:'x'.repeat(65)},{status:null}]) {
-      assert.equal((await request(ctx.app).patch(unitPath).auth(f.staffToken,{type:'bearer'}).send(badUnit)).status,422);
+      assert.equal((await request(ctx.app).patch(unitPath).auth(f.ownerToken,{type:'bearer'}).send(badUnit)).status,422);
     }
-    const svc2 = await request(ctx.app).post('/api/v1/admin/services').auth(f.staffToken,{type:'bearer'}).send({name:'Laundry',category:'Living',price:0});
+    const svc2 = await request(ctx.app).post('/api/v1/admin/services').auth(f.ownerToken,{type:'bearer'}).send({name:'Laundry',category:'Living',price:0});
     assert.equal(svc2.status,201,svc2.text);
     for (const badSvc of [{price:'1000000000000'},{sort_order:2147483648},{name:'x'.repeat(256)},{name:null},{price:null}]) {
-      assert.equal((await request(ctx.app).patch(`/api/v1/admin/services/${svc2.body.id}`).auth(f.staffToken,{type:'bearer'}).send(badSvc)).status,422);
+      assert.equal((await request(ctx.app).patch(`/api/v1/admin/services/${svc2.body.id}`).auth(f.ownerToken,{type:'bearer'}).send(badSvc)).status,422);
     }
     for (const badLease of [{monthly_rent:'1000000000000'},{phone:'x'.repeat(33)},{guest_name:null},{monthly_rent:null}]) {
       assert.equal((await request(ctx.app).patch(`/api/v1/admin/leases/${lease.body.id}`).auth(f.staffToken,{type:'bearer'}).send(badLease)).status,422);
@@ -159,15 +163,20 @@ test('administrative units, tour services and lease workflows preserve money and
   } finally { await ctx.close(); }
 });
 
-test('administrative errors and authenticated-account policy stay compatible without organization membership', async () => {
+test('administrative errors keep their contracts and accounts without membership get 403', async () => {
   const ctx = await setupTest();
   try {
-    await seedFixture(ctx.pool);
+    const f = await seedFixture(ctx.pool);
     const registered = await request(ctx.app).post('/api/v1/auth/register').send({email:'outsider@example.com',password:'testpass123',full_name:'Outsider'});
     assert.equal(registered.status,201,registered.text);
     const login = await request(ctx.app).post('/api/v1/auth/login').send({email:'outsider@example.com',password:'testpass123'});
-    const token = login.body.access_token;
-    assert.equal((await request(ctx.app).get('/api/v1/admin/units').auth(token,{type:'bearer'})).status,200);
+    const outsider = login.body.access_token;
+    for (const path of ['/api/v1/admin/units','/api/v1/admin/inquiries','/api/v1/admin/leases','/api/v1/admin/services']) {
+      const denied = await request(ctx.app).get(path).auth(outsider,{type:'bearer'});
+      assert.equal(denied.status,403,path);
+      assert.equal(typeof denied.body.detail,'string');
+    }
+    const token = f.ownerToken;
     const absent = '00000000-0000-0000-0000-000000000001';
     for (const path of [`/api/v1/admin/inquiries/${absent}`,`/api/v1/admin/units/${absent}`]) {
       assert.equal((await request(ctx.app).get(path).auth(token,{type:'bearer'})).status,404);
@@ -180,6 +189,7 @@ test('administrative errors and authenticated-account policy stay compatible wit
     assert.equal((await request(ctx.app).put('/api/v1/admin/units')).status,404);
     assert.equal((await request(ctx.app).get('/api/v1/admin/units')).status,401);
     const unitId = (await request(ctx.app).get('/api/v1/admin/units').auth(token,{type:'bearer'})).body[0].id;
+    assert.equal((await request(ctx.app).patch(`/api/v1/admin/units/${unitId}`).auth(outsider,{type:'bearer'}).send({})).status,403);
     const before = (await ctx.pool.query('SELECT updated_at FROM properties WHERE id=$1',[unitId])).rows[0].updated_at;
     assert.equal((await request(ctx.app).patch(`/api/v1/admin/units/${unitId}`).auth(token,{type:'bearer'}).send({})).status,200);
     assert.deepEqual((await ctx.pool.query('SELECT updated_at FROM properties WHERE id=$1',[unitId])).rows[0].updated_at,before);

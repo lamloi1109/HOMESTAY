@@ -54,7 +54,7 @@ test('confirmation and cancellation use optimistic versions, permissions, and re
 });
 
 test('expired holds disappear from availability, cannot confirm, are reclaimed immediately, and expire repeatably', async () => {
-  const ctx = await setupTest();
+  const ctx = await setupTest({ env: { HOMESTAY_INTERNAL_TOKEN: 'cron-secret' } });
   try {
     const f = await seedFixture(ctx.pool);
     const body = { room_id: f.roomId, check_in: day(1), check_out: day(2), guest_name: 'Guest', guest_email: 'g@example.com' };
@@ -67,8 +67,9 @@ test('expired holds disappear from availability, cannot confirm, are reclaimed i
     assert.equal(replacement.status, 201);
     assert.equal((await request(ctx.app).get(`/api/v1/bookings/${old.code}`)).body.status, 'expired');
     await ctx.pool.query("UPDATE bookings SET expires_at=now()-interval '1 minute' WHERE id=$1", [replacement.body.id]);
-    assert.deepEqual((await request(ctx.app).post('/api/v1/internal/expire-bookings')).body, { expired: 1 });
-    assert.deepEqual((await request(ctx.app).post('/api/v1/internal/expire-bookings')).body, { expired: 0 });
+    const expire = () => request(ctx.app).post('/api/v1/internal/expire-bookings').set('X-Internal-Token', 'cron-secret');
+    assert.deepEqual((await expire()).body, { expired: 1 });
+    assert.deepEqual((await expire()).body, { expired: 0 });
     assert.equal((await request(ctx.app).post('/api/v1/bookings').send(body)).status, 201);
   } finally { await ctx.close(); }
 });
@@ -133,5 +134,27 @@ test('an authenticated booking owner can cancel without an organization membersh
     const guest = await request(ctx.app).post('/api/v1/bookings').send(body);
     assert.equal(guest.status, 201);
     assert.equal((await request(ctx.app).post(`/api/v1/bookings/${guest.body.id}/cancel`).auth(f.ownerToken, { type: 'bearer' }).send({ version: 0 })).status, 403);
+  } finally { await ctx.close(); }
+});
+
+test('the internal expiry endpoint is hidden without a token and rejects a missing or wrong token', async () => {
+  const hidden = await setupTest();
+  try {
+    assert.equal((await request(hidden.app).post('/api/v1/internal/expire-bookings')).status, 404);
+    assert.equal((await request(hidden.app).post('/api/v1/internal/expire-bookings').set('X-Internal-Token', 'anything')).status, 404);
+  } finally { await hidden.close(); }
+  const ctx = await setupTest({ env: { HOMESTAY_INTERNAL_TOKEN: 'cron-secret' } });
+  try {
+    const f = await seedFixture(ctx.pool);
+    const made = (await request(ctx.app).post('/api/v1/bookings').send({ room_id: f.roomId, check_in: day(1), check_out: day(2), guest_name: 'Guest', guest_email: 'g@example.com' })).body;
+    await ctx.pool.query("UPDATE bookings SET expires_at=now()-interval '1 minute' WHERE id=$1", [made.id]);
+    assert.equal((await request(ctx.app).post('/api/v1/internal/expire-bookings')).status, 401);
+    assert.equal((await request(ctx.app).post('/api/v1/internal/expire-bookings').set('X-Internal-Token', 'cron-secreT')).status, 401);
+    assert.equal((await request(ctx.app).post('/api/v1/internal/expire-bookings').set('X-Internal-Token', 'short')).status, 401);
+    // Rejected calls expire nothing.
+    assert.equal((await request(ctx.app).get(`/api/v1/bookings/${made.code}`)).body.status, 'pending');
+    const ok = await request(ctx.app).post('/api/v1/internal/expire-bookings').set('X-Internal-Token', 'cron-secret');
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, { expired: 1 });
   } finally { await ctx.close(); }
 });

@@ -16,6 +16,11 @@ export interface Config {
   r2PublicUrl?: string;
   r2KeyPrefix: string;
   port: number;
+  /** Shared secret for POST /internal/expire-bookings; unset disables the endpoint. */
+  internalToken?: string;
+  /** Owner notifications; both must be set or nothing is sent. */
+  telegramBotToken?: string;
+  telegramChatId?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -54,5 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     r2PublicUrl: value('R2_PUBLIC_URL'),
     r2KeyPrefix: value('R2_KEY_PREFIX', 'properties')!,
     port: Number(env.PORT ?? value('PORT', '8000')),
+    internalToken: value('INTERNAL_TOKEN') || undefined,
+    telegramBotToken: value('TELEGRAM_BOT_TOKEN') || undefined,
+    telegramChatId: value('TELEGRAM_CHAT_ID') || undefined,
   };
 }

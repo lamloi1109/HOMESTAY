@@ -16,6 +16,7 @@ import {
 } from "@/lib/api";
 import { formatDate, formatVnd } from "@/lib/format";
 import { HoldCountdown } from "@/components/HoldCountdown";
+import { PaymentBlock } from "@/components/PaymentBlock";
 
 export const dynamic = "force-dynamic";
 
@@ -140,12 +141,13 @@ export default async function BookingPage({
         </dl>
       </div>
 
+      <PaymentBlock booking={booking} />
       {booking.status === "pending" ? (
         <p className="mt-4 text-sm text-muted">
-          Phòng đang được giữ cho bạn. Thanh toán online sẽ mở ở giai đoạn sau —
-          hiện tại chủ nhà sẽ liên hệ qua email{" "}
-          <span className="font-medium text-ink">{booking.guest_email}</span> để
-          xác nhận.
+          Phòng đang được giữ cho bạn. Sau khi chủ nhà xác nhận đã nhận tiền, trang
+          này sẽ chuyển sang &ldquo;Đã xác nhận&rdquo;. Thắc mắc gì chủ nhà sẽ liên hệ
+          qua email{" "}
+          <span className="font-medium text-ink">{booking.guest_email}</span>.
         </p>
       ) : null}
       {booking.status === "expired" ? (

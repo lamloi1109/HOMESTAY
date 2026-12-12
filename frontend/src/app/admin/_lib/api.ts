@@ -1,3 +1,5 @@
+import type { BookingAction, CalendarBooking, CalendarData } from "./calendar";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const TOKEN_KEY = "gaoji-admin-token";
 
@@ -91,6 +93,14 @@ export interface LeasePayload {
   note?: string | null;
 }
 
+export interface AdminOrg {
+  org_id: string;
+  slug: string;
+  name: string;
+  role_code: string;
+  permissions: string[];
+}
+
 export class AdminApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -152,6 +162,7 @@ export async function loginAdmin(email: string, password: string) {
 }
 
 export const getAdminUser = () => request<AdminUser>("/api/v1/auth/me");
+export const listMyOrgs = () => request<AdminOrg[]>("/api/v1/auth/me/orgs");
 export const listAdminInquiries = () => request<AdminInquiry[]>("/api/v1/admin/inquiries?limit=100");
 export const listAdminUnits = () => request<AdminUnit[]>("/api/v1/admin/units");
 export const listAdminLeases = () => request<AdminLease[]>("/api/v1/admin/leases");
@@ -171,3 +182,12 @@ export const createAdminLease = (data: LeasePayload) =>
 
 export const updateAdminLease = (id: string, data: Partial<Omit<LeasePayload, "property_id">>) =>
   request<AdminLease>(`/api/v1/admin/leases/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+
+export type { BookingAction, CalendarBooking, CalendarData, CalendarRoom } from "./calendar";
+
+export const getBookingCalendar = (orgId: string, from: string, to: string) =>
+  request<CalendarData>(`/api/v1/orgs/${orgId}/calendar?${new URLSearchParams({ from, to }).toString()}`);
+
+/** Chạy một bước của booking (confirm, mark-paid, cancel, check-in, check-out) với version hiện tại. */
+export const runBookingAction = (bookingId: string, action: BookingAction, version: number) =>
+  request<CalendarBooking>(`/api/v1/bookings/${bookingId}/${action}`, { method: "POST", body: JSON.stringify({ version }) });

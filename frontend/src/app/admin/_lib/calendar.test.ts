@@ -8,7 +8,7 @@ const room = (id: string, code: string, property: string): CalendarRoom => ({
 const booking = (patch: Partial<CalendarBooking>): CalendarBooking => ({
   id: "b1", code: "BKAAAA2222", org_id: "o", property_id: "p1", room_id: "r1", guest_name: "Lan", guest_email: "lan@example.com",
   guest_phone: "0901234567", check_in: "2026-12-14", check_out: "2026-12-17", num_guests: 2, status: "pending",
-  expires_at: "2026-12-12T05:30:00Z", version: 3, total_amount: "6300000", currency: "VND", ...patch,
+  expires_at: "2026-12-12T05:30:00Z", version: 3, total_amount: "6300000", currency: "VND", note: null, ...patch,
 });
 
 test("today is the Vietnam date and nights run 14 columns from the start", () => {
@@ -76,4 +76,11 @@ test("the admin works in the first org where the account can read bookings", () 
   assert.equal(pickAdminOrg([guest, root])?.org_id, "c");
   assert.equal(pickAdminOrg([guest])?.org_id, "a");
   assert.equal(pickAdminOrg([]), null);
+});
+
+test("the panel shows the guest's special request only when there is one", () => {
+  const withNote = bookingPanel(booking({ note: "Đón sân bay 22h" }), room("r1", "P1.27.10", "p1"), "2026-12-12");
+  assert.equal(withNote.rows.find((r) => r.label === "Yêu cầu của khách")?.value, "Đón sân bay 22h");
+  const without = bookingPanel(booking({}), room("r1", "P1.27.10", "p1"), "2026-12-12");
+  assert.equal(without.rows.some((r) => r.label === "Yêu cầu của khách"), false);
 });

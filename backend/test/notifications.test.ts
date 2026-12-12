@@ -19,7 +19,7 @@ test('inquiries, new holds and cancellations notify the owner with their details
     const made = await request(ctx.app).post('/api/v1/bookings').send({ room_id: f.roomId, check_in: day(1), check_out: day(3), guest_name: 'Minh', guest_email: 'm@example.com', guest_phone: '0911111111' }).expect(201);
     await notifier.settle(2);
     assert.deepEqual(notifier.events[1], { type: 'booking_created', code: made.body.code, guest_name: 'Minh', guest_phone: '0911111111',
-      room_code: 'T101', property_name: 'Test Property', check_in: day(1), check_out: day(3), total_amount: '1000000', currency: 'VND' });
+      room_code: 'T101', property_name: 'Test Property', check_in: day(1), check_out: day(3), total_amount: '1000000', currency: 'VND', note: null });
 
     await request(ctx.app).post(`/api/v1/bookings/${made.body.id}/cancel`).auth(f.ownerToken, { type: 'bearer' }).send({ version: 0 }).expect(200);
     await notifier.settle(3);
@@ -64,7 +64,7 @@ test('Telegram messages are Vietnamese plain text without links, and the bot tok
     return new Response('{}', { status: 200 });
   }) as typeof fetch);
   const event = { type: 'booking_created' as const, code: 'BKABCDEFGH', guest_name: 'Minh', guest_phone: null, room_code: 'P1.27.10',
-    property_name: 'Park 1', check_in: '2027-01-02', check_out: '2027-01-05', total_amount: '6300000', currency: 'VND' };
+    property_name: 'Park 1', check_in: '2027-01-02', check_out: '2027-01-05', total_amount: '6300000', currency: 'VND', note: null };
   await ok.notify(event);
   assert.equal(calls[0]!.url, 'https://api.telegram.org/bot123:SECRET/sendMessage');
   assert.equal(calls[0]!.body.chat_id, '-100');

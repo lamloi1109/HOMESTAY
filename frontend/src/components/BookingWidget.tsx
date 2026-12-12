@@ -34,6 +34,7 @@ export function BookingWidget({
   const [guestEmail, setGuestEmail] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [numGuests, setNumGuests] = useState(2);
+  const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -116,6 +117,7 @@ export function BookingWidget({
         guest_email: guestEmail,
         guest_phone: guestPhone || undefined,
         num_guests: numGuests,
+        note: note.trim() || undefined,
       });
       router.push(`/bookings/${booking.code}`);
     } catch (err) {
@@ -268,6 +270,15 @@ export function BookingWidget({
               />
             </label>
           </div>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={1000}
+            rows={2}
+            placeholder="Yêu cầu đặc biệt (không bắt buộc): nhận phòng sớm, đón sân bay, nôi em bé…"
+            className="w-full resize-y rounded-xl bg-wash px-3 py-2.5 text-sm outline-none placeholder:text-muted"
+            aria-label="Yêu cầu đặc biệt"
+          />
 
           <div className="border-t border-line pt-3">
             {runs.length > 1 ? (

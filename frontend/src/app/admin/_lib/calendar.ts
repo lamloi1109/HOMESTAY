@@ -32,6 +32,8 @@ export interface CalendarBooking {
   version: number;
   total_amount: string;
   currency: string;
+  /** Yêu cầu đặc biệt khách ghi khi giữ phòng. */
+  note: string | null;
 }
 
 export interface CalendarData {
@@ -179,6 +181,7 @@ export function bookingPanel(booking: CalendarBooking, room: CalendarRoom | unde
     { label: "Số khách", value: String(booking.num_guests) },
     { label: "Tổng tiền", value: money(booking.total_amount, booking.currency) },
   ];
+  if (booking.note) rows.push({ label: "Yêu cầu của khách", value: booking.note });
   if (booking.status === "pending" && booking.expires_at) {
     rows.push({ label: "Giữ chỗ đến", value: clock(booking.expires_at) });
   }

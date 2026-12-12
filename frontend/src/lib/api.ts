@@ -410,6 +410,7 @@ export interface BookingCreateInput {
   guest_email: string;
   guest_phone?: string;
   num_guests: number;
+  note?: string;
 }
 
 export const fetchAvailableRooms = (

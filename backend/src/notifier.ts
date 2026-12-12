@@ -16,6 +16,8 @@ export interface BookingNotice {
   check_out: string;
   total_amount: string;
   currency: string;
+  /** The guest's special request, if any. */
+  note: string | null;
 }
 
 export interface Notifier {
@@ -42,6 +44,7 @@ export function formatNotification(event: NotificationEvent): string {
   lines.push(`Phòng: ${event.room_code} (${event.property_name})`,
     `Ngày: ${dmy(event.check_in)} → ${dmy(event.check_out)} (${nights(event.check_in, event.check_out)} đêm)`);
   if (event.type !== 'booking_cancelled') lines.push(`Tổng: ${money(event.total_amount, event.currency)}`);
+  if (event.type === 'booking_created' && event.note) lines.push(`Ghi chú: ${event.note}`);
   return lines.join('\n');
 }
 

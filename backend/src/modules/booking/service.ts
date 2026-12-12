@@ -146,6 +146,27 @@ export async function transitionBooking(pool: Pool, id: string, expectedVersion:
     return result.rows[0];
   });
 }
+/** Owner saw the bank transfer: record a manual payment and confirm the hold, all or nothing. */
+export async function markBookingPaid(pool: Pool, id: string, expectedVersion: number): Promise<BookingRecord> {
+  try {
+    return await transaction(pool, async db => {
+      const result = await db.query<BookingRecord>(`
+        UPDATE bookings SET status='confirmed',version=version+1,expires_at=NULL,updated_at=now()
+        WHERE id=$1 AND version=$2 AND status='pending' AND expires_at >= clock_timestamp()
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE booking_id=$1) RETURNING ${bookingFields}`, [id, expectedVersion]);
+      const booking = result.rows[0];
+      if (!booking) throw new HttpError(409, 'booking không còn ở trạng thái giữ chỗ, đã hết hạn, đã có thanh toán hoặc version không khớp');
+      await db.query(`INSERT INTO payments(booking_id,provider,status,amount,currency) VALUES($1,'manual','success',$2,$3)`,
+        [id, booking.total_amount, booking.currency]);
+      return booking;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      throw new HttpError(409, 'booking đã có thanh toán');
+    }
+    throw error;
+  }
+}
 export async function expireBookings(pool: Pool): Promise<number> {
   return transaction(pool, db => expire(db));
 }

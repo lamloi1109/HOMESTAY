@@ -1,7 +1,7 @@
 ﻿import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, transitionBooking, unavailableNights } from './service.js';
+import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, transitionBooking, unavailableNights } from './service.js';
 import { publish, type NotificationEvent } from '../../notifier.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
@@ -49,9 +49,20 @@ export function registerBookings(app: Express, ctx: AppContext): void {
       }
       const updated = await transitionBooking(ctx.pool, id, body.version, action);
       if (action === 'cancel') announce('booking_cancelled', id);
+      if (action === 'confirm') announce('booking_paid', id);
       res.json(bookingResponse(updated));
     }));
   }
+  app.post('/api/v1/bookings/:booking_id/mark-paid', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const id = validate(uuid, req.params.booking_id);
+    const body = validate(transitionSchema, req.body);
+    const booking = await getBooking(ctx.pool, id);
+    await requirePermission(ctx, user, booking.org_id, 'booking:write');
+    const updated = await markBookingPaid(ctx.pool, id, body.version);
+    announce('booking_paid', id);
+    res.json(bookingResponse(updated));
+  }));
   app.get('/api/v1/orgs/:org_id/bookings', asyncRoute(async (req, res) => {
     const user = await requireUser(ctx, req);
     const orgId = validate(uuid, req.params.org_id);

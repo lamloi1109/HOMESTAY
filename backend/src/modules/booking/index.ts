@@ -1,7 +1,7 @@
 ﻿import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, transitionBooking, unavailableNights } from './service.js';
+import { availableRooms, bookingCalendar, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, transitionBooking, unavailableNights } from './service.js';
 import { publish, type NotificationEvent } from '../../notifier.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
@@ -69,6 +69,14 @@ export function registerBookings(app: Express, ctx: AppContext): void {
     const status = validate(bookingStatus.optional(), req.query.status);
     await requirePermission(ctx, user, orgId, 'booking:read');
     res.json((await listBookings(ctx.pool, orgId, status)).map(bookingResponse));
+  }));
+  app.get('/api/v1/orgs/:org_id/calendar', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const orgId = validate(uuid, req.params.org_id);
+    const from = validate(date, req.query.from);
+    const to = validate(date, req.query.to);
+    await requirePermission(ctx, user, orgId, 'booking:read');
+    res.json(await bookingCalendar(ctx.pool, orgId, from, to));
   }));
   app.get('/api/v1/rooms/:room_id/availability', asyncRoute(async (req, res) => {
     const roomId = validate(uuid, req.params.room_id);

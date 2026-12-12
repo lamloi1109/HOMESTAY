@@ -190,3 +190,25 @@ export async function loadBookingNotice(pool: Pool, id: string): Promise<Booking
     p.name AS property_name, b.check_in::text, b.check_out::text, b.total_amount::text, b.currency
     FROM bookings b JOIN rooms r ON r.id=b.room_id JOIN properties p ON p.id=b.property_id WHERE b.id=$1`, [id])).rows[0] ?? null;
 }
+
+export const MAX_CALENDAR_DAYS = 62;
+/** Rooms of an org and the stays that hold any night in [from, to): what the admin calendar draws. */
+export async function bookingCalendar(pool: Pool, orgId: string, from: string, to: string) {
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
+  if (days < 1 || days > MAX_CALENDAR_DAYS) {
+    throw new HttpError(422, `Khoảng ngày phải từ 1 đến ${MAX_CALENDAR_DAYS} ngày (to sau from)`);
+  }
+  const rooms = await pool.query(`
+    SELECT r.id, r.code, r.status,
+      json_build_object('id', rt.id, 'name', rt.name) AS room_type,
+      json_build_object('id', p.id, 'name', p.name) AS property
+    FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id JOIN properties p ON p.id=rt.property_id
+    WHERE p.org_id=$1 ORDER BY p.name, p.id, r.code`, [orgId]);
+  const bookings = await pool.query(`
+    SELECT id, code, org_id, property_id, room_id, guest_name, guest_email, guest_phone,
+      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency
+    FROM bookings b
+    WHERE b.org_id=$1 AND b.check_in < $3::date AND b.check_out > $2::date AND ${holdingBooking}
+    ORDER BY b.check_in, b.code`, [orgId, from, to]);
+  return { org_id: orgId, from, to, rooms: rooms.rows, bookings: bookings.rows };
+}

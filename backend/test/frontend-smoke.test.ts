@@ -25,6 +25,15 @@ test('the actual frontend client browses and reserves through Express without ac
     const booking = await client.createBooking({room_id:f.roomId,check_in,check_out,guest_name:'Frontend Guest',guest_email:'frontend@example.com',num_guests:2});
     assert.equal(booking.total_amount, '500000');
     assert.equal((await client.fetchBookingByCode(booking.code)).id, booking.id);
+    // The booking page's payment block, built from the real pending booking the API returned.
+    const vietqr = await import(new URL('../../frontend/src/lib/vietqr.ts', import.meta.url).href);
+    const fetched = await client.fetchBookingByCode(booking.code);
+    const qr = vietqr.paymentInfo(fetched, { bankBin: '970436', accountNo: '0123456789', accountName: 'GAOJI HOUSE' });
+    assert.equal(qr.kind, 'qr');
+    assert.equal(qr.imageUrl, `https://img.vietqr.io/image/970436-0123456789-compact2.png?amount=500000&addInfo=${booking.code}&accountName=GAOJI+HOUSE`);
+    assert.deepEqual([qr.accountNo, qr.accountName, qr.amount, qr.note], ['0123456789', 'GAOJI HOUSE', 500000, booking.code]);
+    assert.deepEqual(vietqr.paymentInfo(fetched, {}), { kind: 'contact', amount: 500000, note: booking.code });
+    assert.equal(vietqr.paymentInfo({ ...fetched, status: 'confirmed' }, { bankBin: '970436', accountNo: '1', accountName: 'A' }), null);
     assert.deepEqual(await client.fetchAvailableRooms(f.roomTypeId,check_in,check_out), []);
     const inquiry = await client.createInquiry({guest_name:'Visitor',phone:'0123456789',property_id:f.propertyId});
     assert.equal(inquiry.success, true);

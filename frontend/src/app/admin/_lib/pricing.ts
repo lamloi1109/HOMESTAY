@@ -59,7 +59,14 @@ export function describeRule(rule: PriceRuleDates & { weekday_mask: number | nul
   return `${range} · ${weekdays}`;
 }
 
-/** Ngày (yyyy-mm-dd) nằm trong khoảng ngày của quy tắc; hai đầu đều tính. */
-export function ruleIsActiveOn(rule: PriceRuleDates, day: string): boolean {
-  return (!rule.date_start || rule.date_start <= day) && (!rule.date_end || rule.date_end >= day);
+/** Thứ của một ngày yyyy-mm-dd: 0 = Thứ 2 … 6 = Chủ nhật. */
+function weekdayOf(day: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  return (new Date(Date.UTC(year, month - 1, date)).getUTCDay() + 6) % 7;
+}
+
+/** Quy tắc áp cho đêm `day` (yyyy-mm-dd): trong khoảng ngày (hai đầu đều tính) và đúng thứ đã chọn. */
+export function ruleIsActiveOn(rule: PriceRuleDates & { weekday_mask: number | null }, day: string): boolean {
+  const inRange = (!rule.date_start || rule.date_start <= day) && (!rule.date_end || rule.date_end >= day);
+  return inRange && (rule.weekday_mask === null || ((rule.weekday_mask >> weekdayOf(day)) & 1) === 1);
 }

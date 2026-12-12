@@ -68,7 +68,7 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 
 | Method/path | Authorization | Request/query | Success / meaningful errors |
 | --- | --- | --- | --- |
-| POST `/bookings` | Public; optional valid account binds user_id | `room_id,check_in,check_out,guest_name` (1–255),`guest_email`; optional nullable `guest_phone` (≤32),`note` (≤1000); `num_guests` default 1 (1–40) | 201 Booking; 422 invalid/past dates, stay over configured max, missing or maintenance room; 409 overlap |
+| POST `/bookings` | Public; optional valid account binds user_id | `room_id,check_in,check_out,guest_name` (1–255),`guest_email`; optional nullable `guest_phone` (≤32),`note` (≤1000); `num_guests` default 1 (1–40, and at most the room type's `capacity_adults + capacity_children`) | 201 Booking; `note` is stored trimmed (blank → null) and shown only to staff; 422 invalid/past dates, stay over configured max, missing or maintenance room, more guests than the room type sleeps; 409 overlap |
 | GET `/bookings/:code` | Public | Case-insensitive booking code | 200 Booking; 404 missing code |
 | POST `/bookings/:booking_id/confirm` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/state/expired hold |
 | POST `/bookings/:booking_id/cancel` | Booking's account holder or `booking:write` in org | `{version:integer≥0}` | 200 Booking; 404 missing; 409 stale version/invalid state |
@@ -76,7 +76,7 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | POST `/bookings/:booking_id/check-out` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`checked_out`, version+1); only from `checked_in`; nights from today (Vietnam time) onward are released, so an early departure frees the room; 404 missing; 409 stale version/invalid state |
 | POST `/bookings/:booking_id/mark-paid` | `booking:write` in booking's org | `{version:integer≥0}` | 200 Booking (`confirmed`, expiry cleared, version+1) and, in the same transaction, a payment row `provider=manual,status=success`, amount = booking total, booking currency; only from `pending` with an unexpired hold; 404 missing; 409 expired hold, existing payment, stale version or invalid state (no partial writes) |
 | GET `/orgs/:org_id/bookings` | `booking:read` in org | Optional `status` alias | 200 Booking list, creation descending, maximum 200 |
-| GET `/orgs/:org_id/calendar` | `booking:read` in org | Required `from`,`to` dates; nights `[from,to)`, 1–62 days | 200 `{org_id,from,to,rooms,bookings}`. `rooms`: every room of the org `{id,code,status,room_type:{id,name},property:{id,name}}` sorted by property name then code. `bookings`: Booking projection plus `guest_phone`, for `pending` (unexpired hold), `confirmed` and `checked_in` stays with `check_in < to AND check_out > from`, sorted by check-in; 422 missing/invalid dates or range outside 1–62 days |
+| GET `/orgs/:org_id/calendar` | `booking:read` in org | Required `from`,`to` dates; nights `[from,to)`, 1–62 days | 200 `{org_id,from,to,rooms,bookings}`. `rooms`: every room of the org `{id,code,status,room_type:{id,name},property:{id,name}}` sorted by property name then code. `bookings`: Booking projection plus `guest_phone` and `note`, for `pending` (unexpired hold), `confirmed` and `checked_in` stays with `check_in < to AND check_out > from`, sorted by check-in; 422 missing/invalid dates or range outside 1–62 days |
 | GET `/rooms/:room_id/availability` | Public | Required `from`,`to` dates | 200 `{room_id,date_from,date_to,unavailable_nights}`; nonexistent room gives empty nights |
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |
 | GET `/room-types/:room_type_id/quote` | Public | Required `check_in`,`check_out` dates | 200 `{room_type_id,check_in,check_out,nights:[{night,price}],total_amount,currency:"VND"}` using the same price rules as booking creation; 422 same stay rules as POST `/bookings` (range, past date, max nights); 404 missing room type |
@@ -86,6 +86,7 @@ Owner notifications: when `HOMESTAY_TELEGRAM_BOT_TOKEN` and `HOMESTAY_TELEGRAM_C
 are both set, the backend sends a plain-text Vietnamese Telegram message after a new
 inquiry, a new booking hold, a booking becoming paid/confirmed (`mark-paid` or manual
 `confirm`), and a cancellation.
+The new-hold message adds the guest's `note` on a `Ghi chú:` line when present.
 Expired holds send nothing. Sending is fire-and-forget: a Telegram failure is logged and
 never changes the HTTP response.
 

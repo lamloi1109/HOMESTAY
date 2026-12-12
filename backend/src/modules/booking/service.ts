@@ -96,10 +96,12 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
   try {
     return await transaction(pool, async db => {
       // All pricing, overlap checks and writes use this connection while the room row is locked.
-      const roomResult = await db.query<{ id: string; status: string; room_type_id: string }>('SELECT id,status,room_type_id FROM rooms WHERE id=$1 FOR UPDATE', [input.room_id]);
+      const roomResult = await db.query<{ id: string; status: string; room_type_id: string; capacity: number }>(`SELECT r.id,r.status,r.room_type_id,
+        rt.capacity_adults+rt.capacity_children AS capacity FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.id=$1 FOR UPDATE OF r`, [input.room_id]);
       const room = roomResult.rows[0];
       if (!room) throw new HttpError(422, 'phòng không tồn tại');
       if (room.status !== 'active') throw new HttpError(422, 'phòng đang bảo trì');
+      if (input.num_guests > room.capacity) throw new HttpError(422, `tối đa ${room.capacity} khách cho loại phòng này`);
       await expire(db, room.id);
       const conflicting = await db.query('SELECT id FROM booking_nights WHERE room_id=$1 AND night >= $2::date AND night < $3::date LIMIT 1', [room.id, input.check_in, input.check_out]);
       if (conflicting.rows.length) throw new HttpError(409, 'phòng đã có người giữ trong khoảng ngày này');
@@ -109,10 +111,11 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
       const booking = (await db.query<BookingRecord>(`
         INSERT INTO bookings (id,code,org_id,property_id,room_id,user_id,guest_name,guest_email,guest_phone,num_guests,
           check_in,check_out,status,expires_at,version,total_amount,currency,note)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending',clock_timestamp()+($13 * interval '1 minute'),0,$14,'VND',NULL)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'pending',clock_timestamp()+($13 * interval '1 minute'),0,$14,'VND',$15)
         RETURNING ${bookingFields}`, [randomUUID(), bookingCode(), context.org_id, context.property_id, room.id, userId,
-          input.guest_name, input.guest_email, input.guest_phone, input.num_guests, input.check_in, input.check_out, options.bookingHoldMinutes, total])).rows[0]!;
-      // Legacy create_booking accepted note but did not persist it; retain that contract.
+          input.guest_name, input.guest_email, input.guest_phone, input.num_guests, input.check_in, input.check_out, options.bookingHoldMinutes, total,
+          input.note?.trim() || null])).rows[0]!;
+      // The guest's special request is kept for staff only; public booking responses omit it.
       for (const night of nights) {
         await db.query('INSERT INTO booking_nights (id,booking_id,room_id,night,price) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), booking.id, room.id, night.night, night.price]);
       }
@@ -209,7 +212,7 @@ export async function availableRooms(pool: Pool, roomTypeId: string, from: strin
 /** Details the owner needs in a booking notification (room code, property, phone). */
 export async function loadBookingNotice(pool: Pool, id: string): Promise<BookingNotice | null> {
   return (await pool.query<BookingNotice>(`SELECT b.code, b.guest_name, b.guest_phone, r.code AS room_code,
-    p.name AS property_name, b.check_in::text, b.check_out::text, b.total_amount::text, b.currency
+    p.name AS property_name, b.check_in::text, b.check_out::text, b.total_amount::text, b.currency, b.note
     FROM bookings b JOIN rooms r ON r.id=b.room_id JOIN properties p ON p.id=b.property_id WHERE b.id=$1`, [id])).rows[0] ?? null;
 }
 
@@ -228,7 +231,7 @@ export async function bookingCalendar(pool: Pool, orgId: string, from: string, t
     WHERE p.org_id=$1 ORDER BY p.name, p.id, r.code`, [orgId]);
   const bookings = await pool.query(`
     SELECT id, code, org_id, property_id, room_id, guest_name, guest_email, guest_phone,
-      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency
+      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency, note
     FROM bookings b
     WHERE b.org_id=$1 AND b.check_in < $3::date AND b.check_out > $2::date AND ${holdingBooking}
     ORDER BY b.check_in, b.code`, [orgId, from, to]);

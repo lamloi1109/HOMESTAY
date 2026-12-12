@@ -54,6 +54,8 @@ operational_status,description,address,city,status`. Status values: `draft,activ
 Creation defaults: bedrooms 1, bathrooms 1, max_guests 2, operational_status `available`.
 RoomType: `id,property_id,name,description,base_price,capacity_adults,capacity_children`.
 Room: `id,room_type_id,code,status` (`active,maintenance`).
+PriceRule: `id,room_type_id,name,date_start,date_end,weekday_mask,price,priority`. A rule replaces the base price on
+nights inside its date range and weekdays; the matching rule with the highest priority (then newest) wins.
 Amenity: `code,name,icon,group_name`. Image: `id,url,alt,sort_order`.
 PropertyDetail adds `room_types` (each adds `rooms`), `amenities`, `images` (sort_order ascending).
 
@@ -79,6 +81,10 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | GET `/orgs/:org_id/calendar` | `booking:read` in org | Required `from`,`to` dates; nights `[from,to)`, 1–62 days | 200 `{org_id,from,to,rooms,bookings}`. `rooms`: every room of the org `{id,code,status,room_type:{id,name},property:{id,name}}` sorted by property name then code. `bookings`: Booking projection plus `guest_phone`, for `pending` (unexpired hold), `confirmed` and `checked_in` stays with `check_in < to AND check_out > from`, sorted by check-in; 422 missing/invalid dates or range outside 1–62 days |
 | GET `/rooms/:room_id/availability` | Public | Required `from`,`to` dates | 200 `{room_id,date_from,date_to,unavailable_nights}`; nonexistent room gives empty nights |
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |
+| GET `/orgs/:org_id/pricing` | `property:read` in org | — | 200 room types of the org `[{id,name,base_price,property:{id,name},price_rules}]` sorted by property then name; rules sorted priority desc, newest first |
+| POST `/room-types/:room_type_id/price-rules` | `property:write` in the room type's org | `name` (1–255), nullable `date_start`,`date_end` (inclusive, end ≥ start), nullable `weekday_mask` 1–127 (Monday = bit 0), positive integer `price`, integer `priority` (default 0, ±1000) | 201 PriceRule; 422 invalid body; 404 room type |
+| PUT `/price-rules/:rule_id` | `property:write` in the rule's org | Same body as POST (full replacement) | 200 PriceRule; 422; 404 rule |
+| DELETE `/price-rules/:rule_id` | `property:write` in the rule's org | — | 204; 404 rule |
 | POST `/internal/expire-bookings` | Header `X-Internal-Token` equal to `HOMESTAY_INTERNAL_TOKEN` | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain; 404 when no token is configured; 401 missing/wrong token |
 
 Owner notifications: when `HOMESTAY_TELEGRAM_BOT_TOKEN` and `HOMESTAY_TELEGRAM_CHAT_ID`

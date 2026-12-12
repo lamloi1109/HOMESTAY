@@ -22,17 +22,19 @@ import { Button, Icon, Logo } from "@/components/gaoji";
 import { CalendarView } from "./CalendarView";
 import { InquiryView } from "./InquiryView";
 import { NoPermission } from "./NoPermission";
+import { PricingView } from "./PricingView";
 import { LeasesView } from "./LeasesView";
 import { StatusView } from "./StatusView";
 import { UnitsView } from "./UnitsView";
 
-type View = "status" | "calendar" | "inbox" | "units" | "leases";
+type View = "status" | "calendar" | "pricing" | "inbox" | "units" | "leases";
 type Resource = "inquiries" | "units" | "leases";
 // Which admin lists each view reads; any 403 among them replaces the view with the notice.
-// The calendar loads its own data and shows the notice itself.
+// The calendar and pricing views load their own data and show the notice themselves.
 const VIEW_NEEDS: Record<View, Resource[]> = {
   status: ["units", "inquiries", "leases"],
   calendar: [],
+  pricing: [],
   inbox: ["inquiries"],
   units: ["units"],
   leases: ["leases", "units"],
@@ -41,6 +43,7 @@ const VIEW_NEEDS: Record<View, Resource[]> = {
 const VIEWS: Array<{ id: View; label: string; eyebrow: string; title: string; icon: string }> = [
   { id: "status", label: "Tình Trạng Căn Hộ", eyebrow: "Vận Hành Hằng Ngày", title: "Tình Trạng Căn Hộ", icon: "door-open" },
   { id: "calendar", label: "Lịch Đặt Phòng", eyebrow: "Booking Theo Đêm", title: "Lịch Đặt Phòng", icon: "calendar-check" },
+  { id: "pricing", label: "Bảng Giá", eyebrow: "Giá Theo Mùa & Cuối Tuần", title: "Bảng Giá Phòng", icon: "credit-card" },
   { id: "inbox", label: "Hộp Yêu Cầu", eyebrow: "Guest Relations", title: "Hộp Yêu Cầu Từ Khách", icon: "users" },
   { id: "units", label: "Quản Lý Căn Hộ", eyebrow: "Danh Mục Cho Thuê", title: "Quản Lý Căn Hộ", icon: "bed-double" },
   { id: "leases", label: "Hợp Đồng & Khách", eyebrow: "Pháp Lý & Cư Trú", title: "Hợp Đồng & Khách Thuê", icon: "shield-check" },
@@ -141,6 +144,7 @@ export function AdminDashboard() {
         {VIEW_NEEDS[view].some((resource) => forbidden.has(resource)) ? <NoPermission /> : <>
         {view === "status" && <StatusView units={units} inquiries={inquiries} leases={leases} />}
         {view === "calendar" && <CalendarView org={org} />}
+        {view === "pricing" && <PricingView org={org} />}
         {view === "inbox" && <InquiryView inquiries={inquiries} onChange={replaceInquiry} />}
         {view === "units" && <UnitsView units={units} onChange={replaceUnit} />}
         {view === "leases" && <LeasesView leases={leases} units={units} onCreate={(lease) => setLeases((items) => [...items, lease].sort((a, b) => a.end_date.localeCompare(b.end_date)))} onChange={replaceLease} />}

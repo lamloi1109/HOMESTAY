@@ -1,6 +1,8 @@
 // API client cho FastAPI backend (D-005, D-008).
 // URL cấu hình qua NEXT_PUBLIC_API_URL.
 
+import type { StayQuote } from "./quote";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 
 /** URL tuyệt đối cho file tĩnh backend serve (vd /uploads/x.jpg). */
@@ -417,6 +419,15 @@ export const fetchAvailableRooms = (
 ) =>
   request<Room[]>(
     `/api/v1/room-types/${roomTypeId}/available-rooms?check_in=${checkIn}&check_out=${checkOut}`,
+  );
+
+export const fetchStayQuote = (
+  roomTypeId: string,
+  checkIn: string,
+  checkOut: string,
+) =>
+  request<StayQuote>(
+    `/api/v1/room-types/${roomTypeId}/quote?check_in=${checkIn}&check_out=${checkOut}`,
   );
 
 export const createBooking = (input: BookingCreateInput) =>

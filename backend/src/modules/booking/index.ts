@@ -1,7 +1,7 @@
 ﻿import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { availableRooms, bookingCalendar, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, transitionBooking, unavailableNights } from './service.js';
+import { availableRooms, bookingCalendar, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, quoteStay, transitionBooking, unavailableNights } from './service.js';
 import { publish, type NotificationEvent } from '../../notifier.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
@@ -89,6 +89,12 @@ export function registerBookings(app: Express, ctx: AppContext): void {
     const from = validate(date, req.query.check_in);
     const to = validate(date, req.query.check_out);
     res.json(await availableRooms(ctx.pool, roomTypeId, from, to));
+  }));
+  app.get('/api/v1/room-types/:room_type_id/quote', asyncRoute(async (req, res) => {
+    const roomTypeId = validate(uuid, req.params.room_type_id);
+    const from = validate(date, req.query.check_in);
+    const to = validate(date, req.query.check_out);
+    res.json(await quoteStay(ctx.pool, roomTypeId, from, to, ctx.config));
   }));
   app.post('/api/v1/internal/expire-bookings', asyncRoute(async (req, res) => {
     const expected = ctx.config.internalToken;

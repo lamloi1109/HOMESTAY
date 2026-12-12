@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addDays, bookingActions, bookingBars, bookingPanel, calendarNights, groupRooms, vietnamToday, type CalendarBooking, type CalendarRoom } from "./calendar.ts";
+import { addDays, bookingActions, bookingBars, bookingPanel, calendarNights, groupRooms, pickAdminOrg, vietnamToday, type CalendarBooking, type CalendarRoom } from "./calendar.ts";
 
 const room = (id: string, code: string, property: string): CalendarRoom => ({
   id, code, status: "active", room_type: { id: "rt", name: "Studio" }, property: { id: property, name: `Nhà ${property}` },
@@ -66,4 +66,14 @@ test("the panel lists the guest, stay, total and hold expiry", () => {
     "Giữ chỗ đến": "12:30 12/12/2026",
   });
   assert.deepEqual(panel.actions.map((a) => a.label), ["Xác nhận", "Đã nhận tiền", "Hủy booking"]);
+});
+
+test("the admin works in the first org where the account can read bookings", () => {
+  const guest = { org_id: "a", permissions: [] };
+  const staff = { org_id: "b", permissions: ["property:read", "booking:read"] };
+  const root = { org_id: "c", permissions: ["system:admin"] };
+  assert.equal(pickAdminOrg([guest, staff])?.org_id, "b");
+  assert.equal(pickAdminOrg([guest, root])?.org_id, "c");
+  assert.equal(pickAdminOrg([guest])?.org_id, "a");
+  assert.equal(pickAdminOrg([]), null);
 });

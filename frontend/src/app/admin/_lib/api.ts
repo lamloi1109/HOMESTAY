@@ -98,6 +98,7 @@ export interface AdminOrg {
   slug: string;
   name: string;
   role_code: string;
+  permissions: string[];
 }
 
 export class AdminApiError extends Error {

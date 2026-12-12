@@ -17,6 +17,7 @@ import {
   listAdminUnits,
   listMyOrgs,
 } from "@/app/admin/_lib/api";
+import { pickAdminOrg } from "@/app/admin/_lib/calendar";
 import { Button, Icon, Logo } from "@/components/gaoji";
 import { CalendarView } from "./CalendarView";
 import { InquiryView } from "./InquiryView";
@@ -49,7 +50,7 @@ export function AdminDashboard() {
   const router = useRouter();
   const [view, setView] = useState<View>("status");
   const [user, setUser] = useState<AdminUser | null>(null);
-  // The admin works inside the first organization the account belongs to.
+  // The admin works inside the first organization where the account can read bookings.
   const [org, setOrg] = useState<AdminOrg | null>(null);
   const [inquiries, setInquiries] = useState<AdminInquiry[]>([]);
   const [units, setUnits] = useState<AdminUnit[]>([]);
@@ -66,8 +67,9 @@ export function AdminDashboard() {
       .then(async ([nextUser, orgs]) => {
         if (!active) return;
         setUser(nextUser);
-        setOrg(orgs[0] ?? null);
-        if (!orgs[0]) return;
+        const chosen = pickAdminOrg(orgs);
+        setOrg(chosen);
+        if (!chosen) return;
         const [nextInquiries, nextUnits, nextLeases] = await Promise.allSettled([
           listAdminInquiries(),
           listAdminUnits(),

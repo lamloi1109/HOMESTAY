@@ -43,6 +43,15 @@ export interface CalendarData {
 }
 
 export const CALENDAR_NIGHTS = 14;
+
+/**
+ * Org mà bảng điều hành làm việc: org đầu tiên mà role được xem booking
+ * (hoặc là system admin); không có thì lấy org đầu tiên để các mục khác vẫn hiện.
+ */
+export function pickAdminOrg<T extends { permissions?: string[] }>(orgs: T[]): T | null {
+  const canReadBookings = (org: T) => (org.permissions ?? []).some((code) => code === "booking:read" || code === "system:admin");
+  return orgs.find(canReadBookings) ?? orgs[0] ?? null;
+}
 const DAY = 86_400_000;
 
 /** Ngày hôm nay (yyyy-mm-dd) theo giờ Việt Nam, bất kể máy đang ở múi giờ nào. */

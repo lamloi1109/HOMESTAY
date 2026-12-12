@@ -43,6 +43,10 @@ in a different organization grants no access.
 | POST `/orgs/:org_id/properties` | `property:write` in org | `name`,`slug`, optional nullable `description`,`address` (≤500),`city` (≤120) | 201 Property, status `active` |
 | POST `/properties/:property_id/room-types` | `property:write` in property's org | `name`, positive `base_price`, optional nullable `description`, `capacity_adults` (default 2, 1–20), `capacity_children` (default 0, 0–20) | 201 RoomType; 404 property |
 | POST `/room-types/:room_type_id/rooms` | `property:write` in property's org | `code` (1–64) | 201 Room with `active` status; 404 room type/property |
+| GET `/orgs/:org_id/pricing` | `property:read` in org | — | 200 room types of the org `[{id,name,base_price,property:{id,name},price_rules}]` sorted by property then name; rules sorted priority desc, newest first |
+| POST `/room-types/:room_type_id/price-rules` | `property:write` in the room type's org | `name` (1–255), nullable `date_start`,`date_end` (inclusive, end ≥ start), nullable `weekday_mask` 1–127 (Monday = bit 0), positive integer `price`, integer `priority` (default 0, ±1000) | 201 PriceRule; 422 invalid body; 404 room type |
+| PUT `/price-rules/:rule_id` | `property:write` in the rule's org | Same body as POST (full replacement) | 200 PriceRule; 422; 404 rule |
+| DELETE `/price-rules/:rule_id` | `property:write` in the rule's org | — | 204; 404 rule |
 | GET `/amenities` | Public | — | 200 Amenity list sorted by `group_name,name` |
 | PUT `/properties/:property_id/amenities` | `property:write` in property's org | `{amenity_codes:string[]}` | 200 replacement Amenity list; duplicates collapse; 422 unknown codes without changing existing links; 404 property |
 | POST `/properties/:property_id/images` | `property:write` in property's org | Multipart `file`, optional `alt` | 201 Image; 422 missing file, invalid magic bytes, >10 MiB; 404 property |
@@ -54,6 +58,8 @@ operational_status,description,address,city,status`. Status values: `draft,activ
 Creation defaults: bedrooms 1, bathrooms 1, max_guests 2, operational_status `available`.
 RoomType: `id,property_id,name,description,base_price,capacity_adults,capacity_children`.
 Room: `id,room_type_id,code,status` (`active,maintenance`).
+PriceRule: `id,room_type_id,name,date_start,date_end,weekday_mask,price,priority`. A rule replaces the base price on
+nights inside its date range and weekdays; the matching rule with the highest priority (then newest) wins.
 Amenity: `code,name,icon,group_name`. Image: `id,url,alt,sort_order`.
 PropertyDetail adds `room_types` (each adds `rooms`), `amenities`, `images` (sort_order ascending).
 

@@ -62,3 +62,16 @@ export async function seedFixture(pool: pg.Pool) {
   const token = (id: string) => jwt.sign({ sub: id }, testSecret, { algorithm: 'HS256', expiresIn: '1h' });
   return { roomId, roomTypeId, propertyId, orgId, ownerId, ownerToken: token(ownerId), staffId, staffToken: token(staffId) };
 }
+
+export const tokenFor = (id: string) => jwt.sign({ sub: id }, testSecret, { algorithm: 'HS256', expiresIn: '1h' });
+
+/** Insert an active account, optionally with a role in an organization; returns its id and bearer token. */
+export async function makeUser(pool: pg.Pool, email: string, membership?: { orgId: string; role: string }) {
+  const id = randomUUID();
+  await pool.query('INSERT INTO users(id,email,full_name,is_active) VALUES($1,$2,$3,true)', [id, email, email.split('@')[0]]);
+  if (membership) {
+    await pool.query('INSERT INTO user_org_roles(user_id,org_id,role_id) SELECT $1,$2,id FROM roles WHERE code=$3',
+      [id, membership.orgId, membership.role]);
+  }
+  return { id, token: tokenFor(id) };
+}

@@ -69,6 +69,20 @@ NODE_ENV=production npm start
 ```
 
 Trên PowerShell, đặt `$env:NODE_ENV='production'` trước `npm start`.
+
+### Checklist deploy: vận hành booking (#49)
+
+Làm theo đúng thứ tự, trong cùng một lần release:
+
+1. **Cấp role owner cho tài khoản admin thật trước khi đổi phân quyền.** Từ bản này,
+   route `/admin/*` yêu cầu quyền trong org; tài khoản không có membership sẽ bị 403.
+   ```bash
+   cd backend
+   node dist/db/grant-owner.js <email-admin> [org_slug=gaoji-house]
+   # môi trường dev: npm run grant-owner -- <email-admin>
+   ```
+   Lệnh chạy lại nhiều lần vẫn an toàn; không hạ quyền tài khoản đang là `admin`.
+   Email hoặc org không tồn tại thì thoát với mã khác 0.
 `backend/Procfile`, `railpack.json` và `Dockerfile` dùng Node; không cần Python
 trong runtime. Với Railpack, root là `backend`, build command `npm run build`,
 start command `npm start`. Với Docker, build bằng `docker build -t homestay-api backend`.

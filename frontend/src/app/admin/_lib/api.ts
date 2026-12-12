@@ -91,6 +91,13 @@ export interface LeasePayload {
   note?: string | null;
 }
 
+export interface AdminOrg {
+  org_id: string;
+  slug: string;
+  name: string;
+  role_code: string;
+}
+
 export class AdminApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -152,6 +159,7 @@ export async function loginAdmin(email: string, password: string) {
 }
 
 export const getAdminUser = () => request<AdminUser>("/api/v1/auth/me");
+export const listMyOrgs = () => request<AdminOrg[]>("/api/v1/auth/me/orgs");
 export const listAdminInquiries = () => request<AdminInquiry[]>("/api/v1/admin/inquiries?limit=100");
 export const listAdminUnits = () => request<AdminUnit[]>("/api/v1/admin/units");
 export const listAdminLeases = () => request<AdminLease[]>("/api/v1/admin/leases");

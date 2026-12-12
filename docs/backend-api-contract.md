@@ -21,6 +21,7 @@ return 401 for protected endpoints; organization permission failures return 403.
 | POST `/auth/register` | Public | `email`, `password` (8–128), `full_name` (1–255), optional nullable `phone` (≤32) | 201 User; 409 duplicate normalized email |
 | POST `/auth/login` | Public | `email`, `password` | 200 `{access_token,token_type:"bearer"}`; 401 unknown, inactive or wrong-password account |
 | GET `/auth/me` | Active account | — | 200 User |
+| GET `/auth/me/orgs` | Active account | — | 200 `[{org_id,slug,name,role_code}]` memberships of the caller, oldest first; `[]` without membership |
 | POST `/orgs` | Active account | `name`, `slug` (1–255, lowercase letters/digits/hyphens) | 201 `{id,name,slug}`, with owner membership created atomically; 409 slug duplicate; 500 missing seeded owner role |
 | POST `/orgs/:org_id/members` | `org:manage` in org | `email`, `role_code` | 201 `{user_id,org_id,role}`; replaces an existing membership's role; 404 user; 422 role |
 | GET `/orgs/:org_id/revenue` | `revenue:read` in org | — | 200 `{org_id,room_revenue,currency:"VND"}` from ledger credits to `room_revenue` |

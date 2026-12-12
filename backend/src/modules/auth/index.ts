@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { register, login, publicUser, createOrganization, addMember } from './service.js';
+import { register, login, publicUser, createOrganization, addMember, listMyOrgs } from './service.js';
 import { emailAddress as email } from '../../email.js';
 
 const registration = z.object({ email, password: z.string().min(8).max(128),
@@ -16,6 +16,7 @@ export function registerAuth(app: Express, ctx: AppContext) {
     res.json(await login(ctx, body.email, body.password));
   }));
   app.get('/api/v1/auth/me', asyncRoute(async (req, res) => { res.json(publicUser(await requireUser(ctx,req))); }));
+  app.get('/api/v1/auth/me/orgs', asyncRoute(async (req, res) => { res.json(await listMyOrgs(ctx, await requireUser(ctx,req))); }));
   app.post('/api/v1/orgs', asyncRoute(async (req, res) => {
     const user = await requireUser(ctx, req);
     const body = validate(z.object({name:z.string().min(1).max(255),slug:z.string().min(1).max(255).regex(/^[a-z0-9-]+$/)}), req.body);

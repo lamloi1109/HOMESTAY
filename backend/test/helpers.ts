@@ -9,10 +9,11 @@ import { createApp } from '../src/app.js';
 import { migrate } from '../src/db/migrate.js';
 import { seed } from '../src/db/seed.js';
 import type { StorageService } from '../src/modules/storage.js';
+import type { NotificationEvent, Notifier } from '../src/notifier.js';
 
 export const testSecret = 'test-only-jwt-secret-never-used-in-production';
 
-export async function setupTest(options: { storage?: StorageService; initialize?: boolean; env?: Record<string, string> } = {}) {
+export async function setupTest(options: { storage?: StorageService; initialize?: boolean; env?: Record<string, string>; notifier?: Notifier } = {}) {
   const connectionString = (process.env.HOMESTAY_TEST_DATABASE_URL ??
     'postgresql://homestay:homestay@127.0.0.1:5432/homestay_test')
     .replace(/^postgresql\+(asyncpg|psycopg):/, 'postgresql:');
@@ -36,7 +37,7 @@ export async function setupTest(options: { storage?: StorageService; initialize?
       await migrate(pool);
       await seed(pool, false);
     }
-    return { app: createApp({ pool, config, storage: options.storage }), pool, config, close };
+    return { app: createApp({ pool, config, storage: options.storage, notifier: options.notifier }), pool, config, close };
   } catch (error) { await close(); throw error; }
 }
 
@@ -74,4 +75,26 @@ export async function makeUser(pool: pg.Pool, email: string, membership?: { orgI
       [id, membership.orgId, membership.role]);
   }
   return { id, token: tokenFor(id) };
+}
+
+/** Test double that records every event; `fail` makes it reject like a Telegram outage. */
+export class RecordingNotifier implements Notifier {
+  events: NotificationEvent[] = [];
+  attempts = 0;
+  constructor(private readonly fail = false) {}
+  async notify(event: NotificationEvent) {
+    this.attempts += 1;
+    if (this.fail) throw new Error('telegram down');
+    this.events.push(event);
+  }
+  /** Notifications are fire-and-forget, so wait until `count` have been attempted. */
+  async settle(count: number, timeoutMs = 3000) {
+    const deadline = Date.now() + timeoutMs;
+    while (this.attempts < count) {
+      if (Date.now() > deadline) throw new Error(`expected ${count} notification(s), saw ${this.attempts}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    // Give any extra (unexpected) notification a moment to show up too.
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
 }

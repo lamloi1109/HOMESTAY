@@ -1,6 +1,7 @@
 ﻿import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import { HttpError, transaction } from '../../core.js';
+import type { BookingNotice } from '../../notifier.js';
 
 export interface BookingInput {
   room_id: string;
@@ -141,4 +142,11 @@ export async function availableRooms(pool: Pool, roomTypeId: string, from: strin
   if (!(await pool.query('SELECT id FROM room_types WHERE id=$1', [roomTypeId])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
   if (from >= to) return [];
   return (await pool.query(`SELECT r.id,r.room_type_id,r.code,r.status FROM rooms r WHERE r.room_type_id=$1 AND r.status='active' AND NOT EXISTS (SELECT 1 FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id WHERE bn.room_id=r.id AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking}) ORDER BY r.code`, [roomTypeId, from, to])).rows;
+}
+
+/** Details the owner needs in a booking notification (room code, property, phone). */
+export async function loadBookingNotice(pool: Pool, id: string): Promise<BookingNotice | null> {
+  return (await pool.query<BookingNotice>(`SELECT b.code, b.guest_name, b.guest_phone, r.code AS room_code,
+    p.name AS property_name, b.check_in::text, b.check_out::text, b.total_amount::text, b.currency
+    FROM bookings b JOIN rooms r ON r.id=b.room_id JOIN properties p ON p.id=b.property_id WHERE b.id=$1`, [id])).rows[0] ?? null;
 }

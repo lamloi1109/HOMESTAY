@@ -9,8 +9,11 @@ import { registerBookings } from './modules/booking/index.js';
 import { registerCatalog } from './modules/catalog.js';
 import { registerCrm } from './modules/crm.js';
 import { LocalDiskStorage, R2Storage, type StorageService } from './modules/storage.js';
+import { notifierFromConfig } from './notifier.js';
 
-export function createApp(ctx: AppContext & { storage?: StorageService }) {
+export function createApp(input: AppContext & { storage?: StorageService }) {
+  // Tests inject a recording notifier; otherwise Telegram when configured.
+  const ctx: AppContext & { storage?: StorageService } = { ...input, notifier: input.notifier ?? notifierFromConfig(input.config) };
   const app = express();
   app.disable('x-powered-by');
   app.use(cors({ origin: ctx.config.corsOrigins, credentials: true }));

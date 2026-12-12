@@ -4,6 +4,7 @@ import { types } from 'pg';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import type { Config } from './config.js';
+import type { Notifier } from './notifier.js';
 
 // A stay/lease date has no timezone; pg's default Date conversion shifts it.
 types.setTypeParser(1082, value => value);
@@ -20,6 +21,8 @@ export interface User {
 export interface AppContext {
   pool: Pool;
   config: Config;
+  /** Owner notifications; undefined means notifications are off. */
+  notifier?: Notifier;
 }
 
 export class HttpError extends Error {

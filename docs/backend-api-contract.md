@@ -77,6 +77,12 @@ control. Existing objects/keys and curated frontend asset URLs are not moved.
 | GET `/room-types/:room_type_id/available-rooms` | Public | Required `check_in`,`check_out` dates | 200 Room list, sorted code; invalid range gives empty list; 404 missing room type |
 | POST `/internal/expire-bookings` | Header `X-Internal-Token` equal to `HOMESTAY_INTERNAL_TOKEN` | — | 200 `{expired:integer}`, repeated calls safely return zero when none remain; 404 when no token is configured; 401 missing/wrong token |
 
+Owner notifications: when `HOMESTAY_TELEGRAM_BOT_TOKEN` and `HOMESTAY_TELEGRAM_CHAT_ID`
+are both set, the backend sends a plain-text Vietnamese Telegram message after a new
+inquiry, a new booking hold, a booking becoming paid/confirmed, and a cancellation.
+Expired holds send nothing. Sending is fire-and-forget: a Telegram failure is logged and
+never changes the HTTP response.
+
 Booking projection: `id,code,org_id,property_id,room_id,guest_name,guest_email,
 check_in,check_out,num_guests,status,expires_at,version,total_amount,currency`.
 Enums: `pending,confirmed,checked_in,checked_out,cancelled,expired`.

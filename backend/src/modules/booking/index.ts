@@ -1,7 +1,8 @@
 ﻿import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, transitionBooking, unavailableNights } from './service.js';
+import { availableRooms, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, transitionBooking, unavailableNights } from './service.js';
+import { publish, type NotificationEvent } from '../../notifier.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
 import { emailAddress } from '../../email.js';
@@ -20,10 +21,17 @@ const transitionSchema = z.object({ version: z.number().int().min(0) });
 const bookingStatus = z.enum(['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'expired']);
 
 export function registerBookings(app: Express, ctx: AppContext): void {
+  const announce = (type: Exclude<NotificationEvent['type'], 'inquiry_created'>, bookingId: string) =>
+    publish(ctx.notifier, async () => {
+      const notice = await loadBookingNotice(ctx.pool, bookingId);
+      return notice && { type, ...notice };
+    });
   app.post('/api/v1/bookings', asyncRoute(async (req, res) => {
     const input = validate(createSchema, req.body);
     const user = await optionalUser(ctx, req);
-    res.status(201).json(bookingResponse(await createBooking(ctx.pool, input, user?.id ?? null, ctx.config)));
+    const booking = await createBooking(ctx.pool, input, user?.id ?? null, ctx.config);
+    announce('booking_created', booking.id);
+    res.status(201).json(bookingResponse(booking));
   }));
   app.get('/api/v1/bookings/:code', asyncRoute(async (req, res) => {
     res.json(bookingResponse(await getBookingByCode(ctx.pool, validate(z.string(), req.params.code))));
@@ -37,7 +45,9 @@ export function registerBookings(app: Express, ctx: AppContext): void {
       if (action === 'confirm' || booking.user_id !== user.id) {
         await requirePermission(ctx, user, booking.org_id, 'booking:write');
       }
-      res.json(bookingResponse(await transitionBooking(ctx.pool, id, body.version, action)));
+      const updated = await transitionBooking(ctx.pool, id, body.version, action);
+      if (action === 'cancel') announce('booking_cancelled', id);
+      res.json(bookingResponse(updated));
     }));
   }
   app.get('/api/v1/orgs/:org_id/bookings', asyncRoute(async (req, res) => {

@@ -87,6 +87,10 @@ Làm theo đúng thứ tự, trong cùng một lần release:
    chuyển khoản; code vẫn mặc định 15) và `HOMESTAY_INTERNAL_TOKEN=<chuỗi ngẫu nhiên dài>`.
    Nếu còn scheduler ngoài gọi `POST /api/v1/internal/expire-bookings`, thêm header
    `X-Internal-Token` cho nó, hoặc tắt scheduler vì backend đã tự chạy expiry mỗi phút.
+3. **Báo Telegram cho chủ nhà (tùy chọn):** tạo bot với @BotFather, thêm bot vào chat/nhóm
+   nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
+   trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
+   hỏng request của khách.
 `backend/Procfile`, `railpack.json` và `Dockerfile` dùng Node; không cần Python
 trong runtime. Với Railpack, root là `backend`, build command `npm run build`,
 start command `npm start`. Với Docker, build bằng `docker build -t homestay-api backend`.

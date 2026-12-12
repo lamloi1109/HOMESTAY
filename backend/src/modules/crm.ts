@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { type AppContext, asyncRoute, HttpError, requireAnyOrg, requirePermission, requireUser, validate, type User } from '../core.js';
 import { dateOnly, getProperty, insertRow, money, optionalText, propertyDetail, propertyFields, unitUpdate, updateRow, uuid } from './catalog.js';
 import type { StorageService } from './storage.js';
+import { publish } from '../notifier.js';
 
 const channel = z.enum(['zalo', 'phone', 'web_form', 'wechat', 'email']);
 const stage = z.enum(['new', 'talking', 'hold', 'won', 'lost']);
@@ -46,6 +47,11 @@ export class CrmService {
     else if (data.unit_code) prop = (await this.ctx.pool.query('SELECT id,org_id FROM properties WHERE unit_code=$1', [data.unit_code])).rows[0];
     const orgId = prop?.org_id ?? await defaultOrg(this.ctx, 500, 'Chưa cấu hình tổ chức Gaoji House trong hệ thống.');
     const row = await insertRow(this.ctx.pool, 'inquiries', {org_id: orgId, property_id: prop?.id ?? null, guest_name: data.guest_name.trim(), phone: data.phone.trim(), zalo: data.zalo ? data.zalo.trim() : data.phone.trim(), email: data.email ? data.email.trim() : null, checkin_date: data.checkin_date ?? null, rental_term: data.rental_term ?? null, guest_count: data.guest_count, note: data.note ?? null, channel: data.channel, stage: 'new'});
+    publish(this.ctx.notifier, async () => {
+      const inquiry = await inquiryById(this.ctx, row.id);
+      return {type: 'inquiry_created', guest_name: inquiry.guest_name, phone: inquiry.phone, zalo: inquiry.zalo,
+        unit_code: inquiry.unit_code, property_name: inquiry.property_name, checkin_date: inquiry.checkin_date, channel: inquiry.channel};
+    });
     return {success: true, message: 'Yêu cầu của bạn đã được tiếp nhận thành công. Gao Ji House sẽ liên hệ phản hồi qua Zalo / Số điện thoại trong vòng 2 giờ.', inquiry_id: row.id};
   }
   async listInquiries(user: User, q: z.infer<typeof inquiryQuery>) {

@@ -56,11 +56,43 @@ function bookingCode(): string {
   return 'BK' + Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
 }
 
-export async function createBooking(pool: Pool, input: BookingInput, userId: string | null, options: { bookingHoldMinutes: number; maxBookingNights: number }): Promise<BookingRecord> {
-  const nights = Math.round((Date.parse(input.check_out) - Date.parse(input.check_in)) / 86400000);
+export interface StayLimits { maxBookingNights: number }
+/** The stay rules shared by quotes and bookings: a forward range, not in the past, not too long. */
+export function assertBookableStay(checkIn: string, checkOut: string, options: StayLimits): void {
+  const nights = Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / 86400000);
   if (nights <= 0) throw new HttpError(422, 'check_out phải sau check_in');
-  if (input.check_in < new Date().toISOString().slice(0, 10)) throw new HttpError(422, 'không đặt ngày quá khứ');
+  if (checkIn < new Date().toISOString().slice(0, 10)) throw new HttpError(422, 'không đặt ngày quá khứ');
   if (nights > options.maxBookingNights) throw new HttpError(422, `tối đa ${options.maxBookingNights} đêm/booking`);
+}
+
+export interface NightPrice { night: string; price: string }
+/** Price of every night in [checkIn, checkOut): the highest-priority matching rule, else the base price. */
+export async function quoteNights(db: Pool | PoolClient, roomTypeId: string, checkIn: string, checkOut: string): Promise<NightPrice[]> {
+  // PostgreSQL NUMERIC handles all money and the weekday bitmask uses Monday=0.
+  const quote = await db.query<NightPrice>(`
+    SELECT d.night::date::text AS night, coalesce((
+      SELECT pr.price FROM price_rules pr WHERE pr.room_type_id=rt.id
+        AND (pr.date_start IS NULL OR pr.date_start <= d.night::date)
+        AND (pr.date_end IS NULL OR pr.date_end >= d.night::date)
+        AND (pr.weekday_mask IS NULL OR (pr.weekday_mask >> (extract(isodow FROM d.night)::int-1)) & 1 = 1)
+      ORDER BY pr.priority DESC, pr.created_at DESC LIMIT 1
+    ),rt.base_price)::text AS price
+    FROM room_types rt CROSS JOIN generate_series($2::date::timestamp,($3::date-1)::timestamp,interval '1 day') d(night)
+    WHERE rt.id=$1 ORDER BY d.night`, [roomTypeId, checkIn, checkOut]);
+  return quote.rows;
+}
+const sumPrices = (nights: NightPrice[]) => nights.reduce((sum, night) => sum + BigInt(night.price), 0n).toString();
+
+/** What a stay costs before any room is held; the same numbers createBooking will charge. */
+export async function quoteStay(pool: Pool, roomTypeId: string, checkIn: string, checkOut: string, options: StayLimits) {
+  assertBookableStay(checkIn, checkOut, options);
+  if (!(await pool.query('SELECT id FROM room_types WHERE id=$1', [roomTypeId])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
+  const nights = await quoteNights(pool, roomTypeId, checkIn, checkOut);
+  return { room_type_id: roomTypeId, check_in: checkIn, check_out: checkOut, nights, total_amount: sumPrices(nights), currency: 'VND' };
+}
+
+export async function createBooking(pool: Pool, input: BookingInput, userId: string | null, options: { bookingHoldMinutes: number } & StayLimits): Promise<BookingRecord> {
+  assertBookableStay(input.check_in, input.check_out, options);
   try {
     return await transaction(pool, async db => {
       // All pricing, overlap checks and writes use this connection while the room row is locked.
@@ -72,18 +104,8 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
       const conflicting = await db.query('SELECT id FROM booking_nights WHERE room_id=$1 AND night >= $2::date AND night < $3::date LIMIT 1', [room.id, input.check_in, input.check_out]);
       if (conflicting.rows.length) throw new HttpError(409, 'phòng đã có người giữ trong khoảng ngày này');
       const context = (await db.query<{ property_id: string; org_id: string }>('SELECT rt.property_id,p.org_id FROM room_types rt JOIN properties p ON p.id=rt.property_id WHERE rt.id=$1', [room.room_type_id])).rows[0]!;
-      // PostgreSQL NUMERIC handles all money and the weekday bitmask uses Monday=0.
-      const quote = await db.query<{ night: string; price: string }>(`
-        SELECT d.night::date::text AS night, coalesce((
-          SELECT pr.price FROM price_rules pr WHERE pr.room_type_id=rt.id
-            AND (pr.date_start IS NULL OR pr.date_start <= d.night::date)
-            AND (pr.date_end IS NULL OR pr.date_end >= d.night::date)
-            AND (pr.weekday_mask IS NULL OR (pr.weekday_mask >> (extract(isodow FROM d.night)::int-1)) & 1 = 1)
-          ORDER BY pr.priority DESC, pr.created_at DESC LIMIT 1
-        ),rt.base_price)::text AS price
-        FROM room_types rt CROSS JOIN generate_series($2::date::timestamp,($3::date-1)::timestamp,interval '1 day') d(night)
-        WHERE rt.id=$1 ORDER BY d.night`, [room.room_type_id, input.check_in, input.check_out]);
-      const total = quote.rows.reduce((sum, night) => sum + BigInt(night.price), 0n).toString();
+      const nights = await quoteNights(db, room.room_type_id, input.check_in, input.check_out);
+      const total = sumPrices(nights);
       const booking = (await db.query<BookingRecord>(`
         INSERT INTO bookings (id,code,org_id,property_id,room_id,user_id,guest_name,guest_email,guest_phone,num_guests,
           check_in,check_out,status,expires_at,version,total_amount,currency,note)
@@ -91,7 +113,7 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
         RETURNING ${bookingFields}`, [randomUUID(), bookingCode(), context.org_id, context.property_id, room.id, userId,
           input.guest_name, input.guest_email, input.guest_phone, input.num_guests, input.check_in, input.check_out, options.bookingHoldMinutes, total])).rows[0]!;
       // Legacy create_booking accepted note but did not persist it; retain that contract.
-      for (const night of quote.rows) {
+      for (const night of nights) {
         await db.query('INSERT INTO booking_nights (id,booking_id,room_id,night,price) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), booking.id, room.id, night.night, night.price]);
       }
       return booking;

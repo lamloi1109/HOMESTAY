@@ -7,10 +7,12 @@ import {
   ApiError,
   createBooking,
   fetchAvailableRooms,
+  fetchStayQuote,
   type Room,
   type RoomType,
 } from "@/lib/api";
-import { formatVnd, isoDate, nightsBetween } from "@/lib/format";
+import { formatDate, formatVnd, isoDate, nightsBetween } from "@/lib/format";
+import { priceRuns, type StayQuote } from "@/lib/quote";
 
 type Availability = Record<string, Room[] | undefined>;
 
@@ -78,9 +80,29 @@ export function BookingWidget({
     };
   }, [requestKey, roomTypes]);
 
+  // Giá thật theo từng đêm (cuối tuần, lễ…) từ backend: đúng số tiền booking sẽ tính.
+  const quoteKey = selectedType && validRange ? `${selectedType.id}|${checkIn}|${checkOut}` : "";
+  const [quoted, setQuoted] = useState<{ key: string; quote: StayQuote | null }>({ key: "", quote: null });
+  const quote = quoted.key === quoteKey ? quoted.quote : null;
+  const quoteLoading = quoteKey !== "" && quoted.key !== quoteKey;
+  const quoteFailed = quoteKey !== "" && quoted.key === quoteKey && quote === null;
+
+  useEffect(() => {
+    if (!quoteKey) return;
+    let cancelled = false;
+    const [typeId, from, to] = quoteKey.split("|");
+    fetchStayQuote(typeId, from, to)
+      .then((next) => { if (!cancelled) setQuoted({ key: quoteKey, quote: next }); })
+      .catch(() => { if (!cancelled) setQuoted({ key: quoteKey, quote: null }); });
+    return () => {
+      cancelled = true;
+    };
+  }, [quoteKey]);
+  const runs = quote ? priceRuns(quote.nights) : [];
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedType) return;
+    if (!selectedType || !quote) return;
     const rooms = availability[selectedType.id] ?? [];
     if (rooms.length === 0) return;
     setSubmitting(true);
@@ -247,13 +269,40 @@ export function BookingWidget({
             </label>
           </div>
 
-          <div className="flex items-baseline justify-between border-t border-line pt-3">
-            <p className="text-sm text-muted">
-              {selectedType.name} · {nights} đêm
-            </p>
-            <p className="text-lg font-bold text-terra">
-              {formatVnd(Number(selectedType.base_price) * nights)}
-            </p>
+          <div className="border-t border-line pt-3">
+            {runs.length > 1 ? (
+              <ul className="mb-2 space-y-1 text-sm text-muted" aria-label="Giá từng đêm">
+                {runs.map((run) => (
+                  <li key={run.firstNight} className="flex justify-between gap-3">
+                    <span>
+                      {run.nights === 1
+                        ? formatDate(run.firstNight)
+                        : `${formatDate(run.firstNight)} – ${formatDate(run.lastNight)}`}
+                      {" · "}
+                      {run.nights} đêm × {formatVnd(run.price)}
+                    </span>
+                    <span>{formatVnd(run.subtotal)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex items-baseline justify-between">
+              <p className="text-sm text-muted">
+                {selectedType.name} · {nights} đêm
+              </p>
+              <p className="text-lg font-bold text-terra" aria-live="polite">
+                {quote
+                  ? formatVnd(quote.total_amount)
+                  : quoteLoading
+                    ? "Đang tính giá…"
+                    : "—"}
+              </p>
+            </div>
+            {quoteFailed ? (
+              <p className="mt-1 text-xs text-terra-deep">
+                Chưa lấy được giá cho khoảng ngày này. Đổi ngày hoặc thử lại sau ít phút.
+              </p>
+            ) : null}
           </div>
 
           {error ? (
@@ -264,7 +313,7 @@ export function BookingWidget({
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || !quote}
             className="w-full rounded-xl bg-terra px-5 py-3 font-semibold text-white transition-colors hover:bg-terra-deep disabled:opacity-60"
           >
             {submitting ? "Đang giữ phòng…" : "Giữ phòng trong 15 phút"}

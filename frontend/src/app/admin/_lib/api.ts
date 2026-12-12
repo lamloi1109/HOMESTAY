@@ -1,4 +1,5 @@
 import type { BookingAction, CalendarBooking, CalendarData } from "./calendar";
+import type { PricedRoomType, PriceRule, PriceRulePayload } from "./pricing";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const TOKEN_KEY = "gaoji-admin-token";
@@ -148,6 +149,7 @@ async function request<T>(path: string, init: RequestInit = {}, authenticated = 
     if (response.status === 401) clearAdminSession();
     throw new AdminApiError(response.status, message);
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -191,3 +193,16 @@ export const getBookingCalendar = (orgId: string, from: string, to: string) =>
 /** Chạy một bước của booking (confirm, mark-paid, cancel, check-in, check-out) với version hiện tại. */
 export const runBookingAction = (bookingId: string, action: BookingAction, version: number) =>
   request<CalendarBooking>(`/api/v1/bookings/${bookingId}/${action}`, { method: "POST", body: JSON.stringify({ version }) });
+
+export type { PricedRoomType, PriceRule, PriceRulePayload } from "./pricing";
+
+/** Loại phòng của org kèm giá cơ bản và các quy tắc giá theo mùa/lễ/cuối tuần. */
+export const getOrgPricing = (orgId: string) => request<PricedRoomType[]>(`/api/v1/orgs/${orgId}/pricing`);
+
+export const createPriceRule = (roomTypeId: string, data: PriceRulePayload) =>
+  request<PriceRule>(`/api/v1/room-types/${roomTypeId}/price-rules`, { method: "POST", body: JSON.stringify(data) });
+
+export const updatePriceRule = (id: string, data: PriceRulePayload) =>
+  request<PriceRule>(`/api/v1/price-rules/${id}`, { method: "PUT", body: JSON.stringify(data) });
+
+export const deletePriceRule = (id: string) => request<void>(`/api/v1/price-rules/${id}`, { method: "DELETE" });

@@ -8,6 +8,7 @@ import { registerAuth } from './modules/auth/index.js';
 import { registerBookings } from './modules/booking/index.js';
 import { registerCatalog } from './modules/catalog.js';
 import { registerCrm } from './modules/crm.js';
+import { registerPricing } from './modules/pricing.js';
 import { LocalDiskStorage, R2Storage, type StorageService } from './modules/storage.js';
 import { notifierFromConfig } from './notifier.js';
 
@@ -27,6 +28,7 @@ export function createApp(input: AppContext & { storage?: StorageService }) {
   registerBookings(app, ctx);
   registerCatalog(app, ctx, storage);
   registerCrm(app, ctx, storage);
+  registerPricing(app, ctx);
   if (c.storageBackend === 'local') {
     mkdirSync(c.uploadDir, { recursive: true });
     app.use('/uploads', express.static(c.uploadDir));

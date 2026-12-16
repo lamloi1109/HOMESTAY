@@ -27,17 +27,31 @@ export function clientIp(config: Pick<Config, 'clientIpHeader'>, req: Request): 
   return req.ip ?? req.socket.remoteAddress ?? 'unknown';
 }
 
+/** Above this many keys, expired windows are swept (at most once a minute). */
+const SWEEP_AT = 10_000;
+const SWEEP_EVERY_MS = 60_000;
+/** Hard cap on stored keys, so a distributed burst cannot grow memory without bound. */
+const MAX_KEYS = 100_000;
+
 export class RateLimiter {
   private readonly hits = new Map<string, { count: number; resetAt: number }>();
-  constructor(private readonly now: () => number = Date.now) {}
+  private nextSweep = 0;
+  constructor(private readonly now: () => number = Date.now, private readonly maxKeys = MAX_KEYS) {}
+
+  get size() { return this.hits.size; }
 
   /** Counts one hit; returns seconds to wait when the key is over its limit, else 0. */
   hit(rule: LimitRule, key: string): number {
     const now = this.now();
-    if (this.hits.size > 10_000) this.sweep(now);
+    if (this.hits.size > SWEEP_AT && now >= this.nextSweep) {
+      this.nextSweep = now + SWEEP_EVERY_MS;
+      this.sweep(now);
+    }
     const id = `${rule.name}:${key}`;
     let entry = this.hits.get(id);
     if (!entry || entry.resetAt <= now) {
+      // Still full of live windows: forget the oldest key (Map keeps insertion order).
+      if (!entry && this.hits.size >= this.maxKeys) this.hits.delete(this.hits.keys().next().value!);
       entry = { count: 0, resetAt: now + rule.windowMs };
       this.hits.set(id, entry);
     }

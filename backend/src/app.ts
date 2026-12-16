@@ -12,6 +12,7 @@ import { registerPricing } from './modules/pricing.js';
 import { LocalDiskStorage, R2Storage, type StorageService } from './modules/storage.js';
 import { notifierFromConfig } from './notifier.js';
 import { clientIp, LIMITS, RateLimiter } from './rate-limit.js';
+import { emailAddress } from './email.js';
 
 export function createApp(input: AppContext & { storage?: StorageService }) {
   // Tests inject a recording notifier; otherwise Telegram when configured.
@@ -36,7 +37,9 @@ export function createApp(input: AppContext & { storage?: StorageService }) {
   const ip = (req: express.Request) => clientIp(c, req);
   const bodyEmail = (req: express.Request) => {
     const email: unknown = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>).email : undefined;
-    return typeof email === 'string' ? email.trim().toLowerCase() : undefined;
+    // Key on the address login will look up, so "any label <owner@x>" shares owner@x's bucket.
+    const parsed = emailAddress.safeParse(email);
+    return parsed.success ? parsed.data.toLowerCase() : typeof email === 'string' ? email.trim().toLowerCase() : undefined;
   };
   if (c.rateLimitEnabled) {
     app.post('/api/v1/auth/login', limiter.middleware(c, LIMITS.login, req => [ip(req)]));

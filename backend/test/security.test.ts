@@ -101,6 +101,8 @@ test('login, inquiries and booking holds are rate limited per client', async () 
     // Guessing one account's password from many addresses hits the per-account limit.
     for (let i = 0; i < LIMITS.loginAccount.max; i++) assert.equal((await login(`198.51.100.${i}`, 'Owner@Example.com')).status, 401);
     assert.equal((await login('198.51.100.200', 'owner@example.com')).status, 429);
+    // A display-name label does not open a fresh bucket for the same account.
+    assert.equal((await login('198.51.100.201', 'any label <OWNER@example.com>')).status, 429);
 
     const inquiry = (ip: string) => request(ctx.app).post('/api/v1/inquiries').set(from(ip)).send({ guest_name: 'Spam', phone: '0900000000' });
     for (let i = 0; i < LIMITS.inquiry.max; i++) assert.equal((await inquiry('203.0.113.9')).status, 201);
@@ -146,6 +148,15 @@ test('the limiter window resets after it expires', () => {
   assert.equal(limiter.hit(rule, 'k'), 1);
   now = 1000;
   assert.equal(limiter.hit(rule, 'k'), 0);
+});
+
+test('the limiter keeps a bounded number of keys', () => {
+  const limiter = new RateLimiter(() => 0, 100);
+  const rule = { name: 't', windowMs: 60_000, max: 1 };
+  for (let i = 0; i < 1000; i++) limiter.hit(rule, `ip-${i}`);
+  assert.equal(limiter.size, 100);
+  // The newest key keeps its count.
+  assert.ok(limiter.hit(rule, 'ip-999') > 0);
 });
 
 test('API responses carry headers that stop sniffing and framing', async () => {

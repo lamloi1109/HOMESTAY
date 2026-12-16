@@ -6,7 +6,8 @@ import { setupTest, seedFixture } from './helpers.js';
 const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 
 test('concurrent HTTP reservations allow one hold, preserve half-open stays, and roll back conflicts', async () => {
-  const ctx = await setupTest();
+  // Many reservations from one test client: the per-IP booking limit is covered in security.test.ts.
+  const ctx = await setupTest({ env: { HOMESTAY_RATE_LIMIT: 'off' } });
   try {
     const f = await seedFixture(ctx.pool);
     const body = { room_id: f.roomId, check_in: day(1), check_out: day(3), guest_name: 'Guest', guest_email: 'guest@example.com' };

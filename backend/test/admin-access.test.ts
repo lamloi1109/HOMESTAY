@@ -97,9 +97,9 @@ test('grant-owner lets a locked-out account pass admin checks', async () => {
     const user = await makeUser(ctx.pool, 'boss@example.com');
     const get = () => request(ctx.app).get('/api/v1/admin/inquiries').auth(user.token, { type: 'bearer' });
     assert.equal((await get()).status, 403);
-    assert.equal(await runGrantOwner(ctx.pool, ['boss@example.com', `org-${f.orgId}`]), 0);
+    assert.equal(await runGrantOwner(ctx.pool, ['boss@example.com', 'gaoji-house']), 0);
     assert.equal((await get()).status, 200);
-    assert.equal(await runGrantOwner(ctx.pool, ['boss@example.com', `org-${f.orgId}`]), 0);
+    assert.equal(await runGrantOwner(ctx.pool, ['boss@example.com', 'gaoji-house']), 0);
     assert.equal((await get()).status, 200);
   } finally { console.log = log; await ctx.close(); }
 });

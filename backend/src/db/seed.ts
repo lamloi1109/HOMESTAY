@@ -1,21 +1,28 @@
 import { hash } from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Pool, type PoolClient } from 'pg';
 import { loadConfig } from '../config.js';
 import { ROLE_SEED, AMENITY_SEED, GAOJI_UNITS_SEED, SERVICE_SEED } from './seed-data.js';
 
-async function seedDemo(client: PoolClient) {
+/** Demo accounts get this password; never a value written in the repository. */
+export function demoPassword(env: NodeJS.ProcessEnv = process.env): string {
+  return env.HOMESTAY_DEMO_PASSWORD || randomBytes(12).toString('base64url');
+}
+
+async function seedDemo(client: PoolClient, password: string) {
   const orgResult = await client.query<{ id: string }>(`INSERT INTO organizations(name,slug)
     VALUES('Gaoji House Serviced Apartments','gaoji-house') ON CONFLICT(slug) DO NOTHING RETURNING id`);
   const orgId = orgResult.rows[0]?.id ?? (await client.query<{ id: string }>(
     "SELECT id FROM organizations WHERE slug='gaoji-house'")).rows[0]!.id;
-  for (const [email, password, fullName] of [
-    ['owner@gaojihouse.vn', 'gaoji2026', 'Chủ Nhà Gaoji House'],
-    ['owner@example.com', 'demo12345', 'Quản Lý Vận Hành Demo'],
+  const hashed = await hash(password, 12);
+  for (const [email, fullName] of [
+    ['owner@gaojihouse.vn', 'Chủ Nhà Gaoji House'],
+    ['owner@example.com', 'Quản Lý Vận Hành Demo'],
   ]) {
     const user = await client.query<{ id: string }>(`INSERT INTO users(email,hashed_password,full_name,phone,is_active)
       VALUES($1,$2,$3,'0889237833',true) ON CONFLICT(email) DO NOTHING RETURNING id`,
-    [email, await hash(password!, 12), fullName]);
+    [email, hashed, fullName]);
     // Existing accounts and memberships are operational data; never change
     // their credentials or grant them a new owner membership on a rerun.
     if (user.rows[0]) await client.query(`INSERT INTO user_org_roles(user_id,org_id,role_id)
@@ -60,7 +67,7 @@ async function seedDemo(client: PoolClient) {
       (SELECT 1 FROM leases WHERE property_id=properties.id)`, [orgId]);
 }
 
-export async function seed(pool: Pool, demo = false): Promise<void> {
+export async function seed(pool: Pool, demo = false, password = demoPassword()): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -73,7 +80,7 @@ export async function seed(pool: Pool, demo = false): Promise<void> {
       await client.query(`INSERT INTO amenities(code,name,icon,group_name) VALUES($1,$2,$3,$4)
         ON CONFLICT(code) DO NOTHING`, [code, name, icon, group]);
     }
-    if (demo) await seedDemo(client);
+    if (demo) await seedDemo(client, password);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -82,10 +89,18 @@ export async function seed(pool: Pool, demo = false): Promise<void> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const demo = process.argv.includes('--demo');
+  // Demo data includes owner accounts; it must never be loaded into the live database.
+  if (demo && process.env.NODE_ENV === 'production') {
+    console.error('Refusing to seed demo accounts with NODE_ENV=production');
+    process.exit(1);
+  }
   const pool = new Pool({ connectionString: loadConfig().databaseUrl });
   try {
-    await seed(pool, process.argv.includes('--demo'));
-    console.log(process.argv.includes('--demo') ? 'Reference and demo data inserted; existing records preserved' : 'Reference data inserted; existing records preserved');
+    const password = demoPassword();
+    await seed(pool, demo, password);
+    console.log(demo ? 'Reference and demo data inserted; existing records preserved' : 'Reference data inserted; existing records preserved');
+    if (demo && !process.env.HOMESTAY_DEMO_PASSWORD) console.log(`New demo accounts (if any) use password: ${password}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Seed failed');
     process.exitCode = 1;

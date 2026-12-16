@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
-import { setupTest, seedFixture, testSecret } from './helpers.js';
+import { setupTest, seedFixture, makeUser, testSecret } from './helpers.js';
 
 test('registration normalizes email, rejects duplicates, and login projects current user', async () => {
-  const ctx = await setupTest();
+  const ctx = await setupTest({ env: { HOMESTAY_ALLOW_REGISTRATION: 'true' } });
   try {
     const body = { email: 'Guest@Example.com', password: 'password123', full_name: 'Guest' };
     const registered = await request(ctx.app).post('/api/v1/auth/register').send(body).expect(201);
@@ -51,9 +51,13 @@ test('organization ownership and permission data enforce staff and cross-organiz
   const ctx = await setupTest();
   try {
     const fixture = await seedFixture(ctx.pool);
-    const owner = (r: request.Test) => r.auth(fixture.ownerToken, { type: 'bearer' });
+    const root = await makeUser(ctx.pool, 'root@example.com', { orgId: fixture.orgId, role: 'admin' });
+    const admin = (r: request.Test) => r.auth(root.token, { type: 'bearer' });
     const staff = (r: request.Test) => r.auth(fixture.staffToken, { type: 'bearer' });
-    const created = await owner(request(ctx.app).post('/api/v1/orgs')).send({ name: 'New', slug: 'new' }).expect(201);
+    // Owners cannot mint organizations (and become owner of them); only system admins can.
+    await request(ctx.app).post('/api/v1/orgs').auth(fixture.ownerToken, { type: 'bearer' }).send({ name: 'Mine', slug: 'mine' }).expect(403);
+    const created = await admin(request(ctx.app).post('/api/v1/orgs')).send({ name: 'New', slug: 'new' }).expect(201);
+    const owner = admin;
     await owner(request(ctx.app).get(`/api/v1/orgs/${created.body.id}/revenue`)).expect(200);
     await staff(request(ctx.app).get(`/api/v1/orgs/${created.body.id}/revenue`)).expect(403);
     await staff(request(ctx.app).get(`/api/v1/orgs/${fixture.orgId}/revenue`)).expect(403);
@@ -66,7 +70,7 @@ test('organization ownership and permission data enforce staff and cross-organiz
 });
 
 test('legacy Unicode email accounts and normalized IDN domains remain usable across auth and members', async () => {
-  const ctx = await setupTest();
+  const ctx = await setupTest({ env: { HOMESTAY_ALLOW_REGISTRATION: 'true' } });
   try {
     const f = await seedFixture(ctx.pool);
     const hash = '$2b$12$gqyLWv6.npLQF1dUTYMs..THkXLYFozAMMrnC09PvC0P.js/oEGa2';

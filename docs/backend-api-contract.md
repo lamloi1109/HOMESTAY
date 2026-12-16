@@ -18,11 +18,11 @@ return 401 for protected endpoints; organization permission failures return 403.
 
 | Method/path | Authorization | Request | Success / meaningful errors |
 | --- | --- | --- | --- |
-| POST `/auth/register` | Public | `email`, `password` (8–128), `full_name` (1–255), optional nullable `phone` (≤32) | 201 User; 409 duplicate normalized email |
+| POST `/auth/register` | Public, only when `HOMESTAY_ALLOW_REGISTRATION=true` | `email`, `password` (8–128), `full_name` (1–255), optional nullable `phone` (≤32) | 201 User; 403 registration closed (default); 409 duplicate normalized email; 429 rate limited |
 | POST `/auth/login` | Public | `email`, `password` | 200 `{access_token,token_type:"bearer"}`; 401 unknown, inactive or wrong-password account |
 | GET `/auth/me` | Active account | — | 200 User |
 | GET `/auth/me/orgs` | Active account | — | 200 `[{org_id,slug,name,role_code,permissions}]` memberships of the caller with the role's permission codes, oldest first; `[]` without membership |
-| POST `/orgs` | Active account | `name`, `slug` (1–255, lowercase letters/digits/hyphens) | 201 `{id,name,slug}`, with owner membership created atomically; 409 slug duplicate; 500 missing seeded owner role |
+| POST `/orgs` | `system:admin` in any organization | `name`, `slug` (1–255, lowercase letters/digits/hyphens) | 201 `{id,name,slug}`, with owner membership created atomically; 403 without `system:admin`; 409 slug duplicate; 500 missing seeded owner role |
 | POST `/orgs/:org_id/members` | `org:manage` in org | `email`, `role_code` | 201 `{user_id,org_id,role}`; replaces an existing membership's role; 404 user; 422 role |
 | GET `/orgs/:org_id/revenue` | `revenue:read` in org | — | 200 `{org_id,room_revenue,currency:"VND"}` from ledger credits to `room_revenue` |
 
@@ -204,3 +204,18 @@ purpose. Clients in this repository are not affected.
   configuration aborts startup instead of failing on the first request.
 - **Multipart uploads** accept exactly one part named `file`. Extra file parts
   return 422.
+
+## Security rules (public site)
+
+- Public reads (`GET /properties`, `GET /properties/:id`, `GET /services`, `GET /room-types/:id/quote`),
+  `POST /bookings` and the unit match in `POST /inquiries` only see `active` units of the organization
+  named by `HOMESTAY_PUBLIC_ORG_SLUG` (default `gaoji-house`). Other units answer 404 (reads, quote) or
+  422 (booking); an inquiry naming one is filed under the public organization with no unit.
+- `POST /orgs/:org_id/properties` creates units as `draft`.
+- Granting a role whose permissions include `system:admin` through `POST /orgs/:org_id/members` needs
+  `system:admin` in that organization (403 otherwise).
+- Per-client limits return 429 with `Retry-After`: login 10/15 min per IP and per email, register 5/hour,
+  inquiries 5/10 min, bookings 10/10 min. `HOMESTAY_TRUST_PROXY` and `HOMESTAY_CLIENT_IP_HEADER` decide
+  the client address.
+- `POST /inquiries` accepts an optional `website` honeypot; when it is non-empty the API answers like a
+  success and stores and sends nothing.

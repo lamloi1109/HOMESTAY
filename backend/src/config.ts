@@ -21,6 +21,23 @@ export interface Config {
   /** Owner notifications; both must be set or nothing is sent. */
   telegramBotToken?: string;
   telegramChatId?: string;
+  /** Public sign-up at POST /auth/register; off unless HOMESTAY_ALLOW_REGISTRATION=true. */
+  allowRegistration: boolean;
+  /** The one organization whose active units the public site shows and takes bookings for. */
+  publicOrgSlug: string;
+  /** Express "trust proxy" value: 1 behind one proxy (default in production), false trusts nothing. */
+  trustProxy: boolean | number | string;
+  /** Header carrying the real client IP set by a trusted proxy, e.g. cf-connecting-ip. */
+  clientIpHeader?: string;
+  /** Per-IP limits on public write routes; HOMESTAY_RATE_LIMIT=off disables them (load tests only). */
+  rateLimitEnabled: boolean;
+}
+
+function parseTrustProxy(raw: string | undefined): boolean | number | string {
+  if (raw === undefined || raw === '' || raw === 'false') return false;
+  if (raw === 'true') return true;
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return raw;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -62,5 +79,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     internalToken: value('INTERNAL_TOKEN') || undefined,
     telegramBotToken: value('TELEGRAM_BOT_TOKEN') || undefined,
     telegramChatId: value('TELEGRAM_CHAT_ID') || undefined,
+    allowRegistration: value('ALLOW_REGISTRATION') === 'true',
+    publicOrgSlug: value('PUBLIC_ORG_SLUG', 'gaoji-house')!,
+    // Production runs behind one proxy (Railway); without this every guest would share its IP
+    // and one rate-limit bucket. Set HOMESTAY_TRUST_PROXY=false if clients reach the API directly.
+    trustProxy: parseTrustProxy(value('TRUST_PROXY', env.NODE_ENV === 'production' ? '1' : undefined)),
+    clientIpHeader: value('CLIENT_IP_HEADER')?.trim().toLowerCase() || undefined,
+    rateLimitEnabled: value('RATE_LIMIT') !== 'off',
   };
 }

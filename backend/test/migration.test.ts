@@ -24,13 +24,13 @@ test('fresh setup and explicit demo seed repeat without overwriting operational 
   const ctx = await setupTest();
   try {
     assert.equal((await ctx.pool.query('SELECT count(*) FROM organizations')).rows[0].count, '0');
-    await seed(ctx.pool, true);
+    await seed(ctx.pool, true, 'demo-test-password');
     await ctx.pool.query("UPDATE properties SET price_nightly=1234567,operational_status='maintenance' WHERE unit_code='L1.29.08'");
     await ctx.pool.query("UPDATE roles SET permissions='[]'::jsonb,name='Custom owner' WHERE code='owner'");
     await ctx.pool.query("UPDATE users SET full_name='Existing changed account' WHERE email='owner@example.com'");
     const before = await records(ctx.pool);
     await migrate(ctx.pool);
-    await seed(ctx.pool, true);
+    await seed(ctx.pool, true, 'demo-test-password');
     await migrate(ctx.pool);
     assert.deepEqual(await records(ctx.pool), before);
     assert.equal((await ctx.pool.query('SELECT count(*) FROM node_migrations')).rows[0].count, '1');
@@ -43,7 +43,7 @@ test('adopting a populated legacy head preserves accounts, booking codes, operat
     // This SQL is the frozen output of the three retained Alembic upgrade
     // revisions, not a schema created by the Node migrator.
     await ctx.pool.query(await legacySql());
-    await seed(ctx.pool, true);
+    await seed(ctx.pool, true, 'demo-test-password');
     const property = (await ctx.pool.query("SELECT id,org_id FROM properties WHERE unit_code='L1.29.08'")).rows[0];
     const room = (await ctx.pool.query(`SELECT r.id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id
       WHERE rt.property_id=$1`, [property.id])).rows[0];
@@ -67,7 +67,7 @@ test('adopting a populated legacy head preserves accounts, booking codes, operat
     await migrate(ctx.pool);
     assert.deepEqual(await records(ctx.pool), before);
     await request(ctx.app).post('/api/v1/auth/login')
-      .send({ email: 'owner@example.com', password: 'demo12345' }).expect(200);
+      .send({ email: 'owner@example.com', password: 'demo-test-password' }).expect(200);
     const lookup = await request(ctx.app).get('/api/v1/bookings/LEGACY35').expect(200);
     assert.equal(lookup.body.id, booking.id);
     assert.equal(lookup.body.version, 4);
@@ -87,7 +87,7 @@ test('unrecognized schemas, old heads and missing room-night uniqueness fail wit
     await ctx.pool.query("UPDATE alembic_version SET version_num='351b802d83ed'");
     await assert.rejects(migrate(ctx.pool), /must be at Alembic head/);
     await ctx.pool.query("UPDATE alembic_version SET version_num='1fbacdbbe084'");
-    await seed(ctx.pool, true);
+    await seed(ctx.pool, true, 'demo-test-password');
     await ctx.pool.query('ALTER TABLE booking_nights DROP CONSTRAINT uq_room_night');
     const before = await records(ctx.pool);
     await assert.rejects(migrate(ctx.pool), /Schema differs/);

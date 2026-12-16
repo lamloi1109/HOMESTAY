@@ -50,7 +50,8 @@ export async function seedFixture(pool: pg.Pool) {
   const roomId = randomUUID();
   const ownerId = randomUUID();
   const staffId = randomUUID();
-  await pool.query('INSERT INTO organizations(id,name,slug) VALUES($1,$2,$3)', [orgId, 'Test Org', `org-${orgId}`]);
+  // The fixture is the public organization (HOMESTAY_PUBLIC_ORG_SLUG defaults to gaoji-house).
+  await pool.query('INSERT INTO organizations(id,name,slug) VALUES($1,$2,$3)', [orgId, 'Test Org', 'gaoji-house']);
   await pool.query(`INSERT INTO properties(id,org_id,name,slug,status,unit_code,operational_status,bedrooms,bathrooms,max_guests)
     VALUES($1,$2,'Test Property',$3,'active','T101','available',1,1,2)`, [propertyId, orgId, `prop-${propertyId}`]);
   await pool.query(`INSERT INTO room_types(id,property_id,name,base_price,capacity_adults,capacity_children)

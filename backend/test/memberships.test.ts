@@ -9,7 +9,7 @@ test('GET /auth/me/orgs lists the caller memberships and leaves /auth/me unchang
   try {
     const f = await seedFixture(ctx.pool);
     const mine = await request(ctx.app).get('/api/v1/auth/me/orgs').auth(f.ownerToken, { type: 'bearer' }).expect(200);
-    assert.deepEqual(mine.body, [{ org_id: f.orgId, slug: `org-${f.orgId}`, name: 'Test Org', role_code: 'owner',
+    assert.deepEqual(mine.body, [{ org_id: f.orgId, slug: 'gaoji-house', name: 'Test Org', role_code: 'owner',
       permissions: ['property:read', 'property:write', 'booking:read', 'booking:write', 'revenue:read', 'org:manage'] }]);
     const loner = await makeUser(ctx.pool, 'loner@example.com');
     assert.deepEqual((await request(ctx.app).get('/api/v1/auth/me/orgs').auth(loner.token, { type: 'bearer' }).expect(200)).body, []);
@@ -27,7 +27,7 @@ test('grant-owner assigns the owner role idempotently and fails clearly for unkn
   console.log = () => {};
   try {
     const f = await seedFixture(ctx.pool);
-    const slug = `org-${f.orgId}`;
+    const slug = 'gaoji-house';
     const user = await makeUser(ctx.pool, 'locked@example.com');
     assert.equal(await runGrantOwner(ctx.pool, ['locked@example.com', slug]), 0);
     assert.equal(await runGrantOwner(ctx.pool, ['Locked@Example.com', slug]), 0);

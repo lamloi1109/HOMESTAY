@@ -36,7 +36,7 @@ organization, accounts, five units, rooms, amenities, services, inquiry and leas
 It does not reset existing passwords, permissions, prices, descriptions or
 operational statuses; existing users do not gain owner memberships on reruns.
 Never use the demo command against a production database. The example account
-`owner@example.com` has the development password `demo12345`.
+`owner@example.com` gets the password from `HOMESTAY_DEMO_PASSWORD`, or a random one printed by the seed script.
 
 ## Rehearse an existing database
 

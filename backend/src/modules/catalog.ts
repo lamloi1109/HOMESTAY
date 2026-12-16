@@ -47,18 +47,25 @@ export async function propertyDetail(ctx: AppContext, id: string, storage: Stora
 
 export class CatalogService {
   constructor(private readonly ctx: AppContext, private readonly storage: StorageService) {}
+  /** The public site shows only active units of the public organization (Gao Ji House). */
   async listProperties() {
-    const properties = (await this.ctx.pool.query(`SELECT ${propertyFields} FROM properties WHERE status='active' ORDER BY created_at`)).rows;
+    const properties = (await this.ctx.pool.query(`SELECT ${propertyFields} FROM properties WHERE status='active'
+      AND org_id=(SELECT id FROM organizations WHERE slug=$1) ORDER BY created_at`, [this.ctx.config.publicOrgSlug])).rows;
     for (const prop of properties) {
       const image = (await this.ctx.pool.query('SELECT stored_name FROM property_images WHERE property_id=$1 ORDER BY sort_order LIMIT 1', [prop.id])).rows[0];
       prop.cover_image = image ? this.storage.publicUrl(image.stored_name) : null;
     }
     return properties;
   }
-  detail(id: string) { return propertyDetail(this.ctx, id, this.storage); }
+  async detail(id: string) {
+    const visible = await this.ctx.pool.query(`SELECT 1 FROM properties WHERE id=$1 AND status='active'
+      AND org_id=(SELECT id FROM organizations WHERE slug=$2)`, [id, this.ctx.config.publicOrgSlug]);
+    if (!visible.rowCount) throw new HttpError(404, 'Property không tồn tại');
+    return propertyDetail(this.ctx, id, this.storage);
+  }
   async createProperty(user: User, orgId: string, body: z.infer<typeof propertyCreate>) {
     await requirePermission(this.ctx, user, orgId, 'property:write');
-    return insertRow(this.ctx.pool, 'properties', { org_id: orgId, ...body, description: body.description ?? null, address: body.address ?? null, city: body.city ?? null, status: 'active', bedrooms: 1, bathrooms: 1, max_guests: 2, operational_status: 'available' }, propertyFields);
+    return insertRow(this.ctx.pool, 'properties', { org_id: orgId, ...body, description: body.description ?? null, address: body.address ?? null, city: body.city ?? null, status: 'draft', bedrooms: 1, bathrooms: 1, max_guests: 2, operational_status: 'available' }, propertyFields);
   }
   async authorizePropertyWrite(user: User, id: string) {
     const prop = await getProperty(this.ctx, id);

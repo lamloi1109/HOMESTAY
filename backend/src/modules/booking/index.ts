@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
 import { availableRooms, BOOKING_CHANNELS, bookingCalendar, bookingResponse, createBooking, createRoomBlock, createStaffBooking, deleteRoomBlock, expireBookings, getBooking, getBookingByCode, getRoomBlock, listBookings, loadBookingNotice, markBookingPaid, quoteStay, transitionBooking, unavailableNights } from './service.js';
 import { publish, type NotificationEvent } from '../../notifier.js';
+import { HOUSEKEEPING, roomOrg, setHousekeeping, todayBoard, updateBookingGuest } from './today.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
 import { emailAddress } from '../../email.js';
@@ -31,6 +32,11 @@ const staffCreateSchema = z.object({
   total_amount: z.number().int().min(0).max(999_999_999_999).nullable().default(null).transform(value => value === null ? null : String(value)),
   paid: z.boolean().default(false),
   channel: z.enum(BOOKING_CHANNELS).default('phone'),
+  guest_nationality: z.string().max(120).nullable().default(null),
+});
+const guestSchema = z.object({
+  guest_nationality: z.string().max(120).nullable().optional(),
+  residence_registered: z.boolean().optional(),
 });
 const blockSchema = z.object({
   room_id: uuid,
@@ -118,6 +124,28 @@ export function registerBookings(app: Express, ctx: AppContext): void {
     const to = validate(date, req.query.to);
     await requirePermission(ctx, user, orgId, 'booking:read');
     res.json(await bookingCalendar(ctx.pool, orgId, from, to));
+  }));
+  // Front desk's morning view: arrivals, departures, rooms to clean, residence registrations still owed.
+  app.get('/api/v1/orgs/:org_id/today', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const orgId = validate(uuid, req.params.org_id);
+    const day = validate(date.optional(), req.query.date);
+    await requirePermission(ctx, user, orgId, 'booking:read');
+    res.json(await todayBoard(ctx.pool, orgId, day));
+  }));
+  app.patch('/api/v1/rooms/:room_id/housekeeping', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const roomId = validate(uuid, req.params.room_id);
+    const body = validate(z.object({ housekeeping: z.enum(HOUSEKEEPING) }), req.body);
+    await requirePermission(ctx, user, await roomOrg(ctx.pool, roomId), 'booking:write');
+    res.json(await setHousekeeping(ctx.pool, roomId, body.housekeeping));
+  }));
+  app.patch('/api/v1/bookings/:booking_id/guest', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const booking = await getBooking(ctx.pool, validate(uuid, req.params.booking_id));
+    const body = validate(guestSchema, req.body);
+    await requirePermission(ctx, user, booking.org_id, 'booking:write');
+    res.json(await updateBookingGuest(ctx.pool, booking.id, body));
   }));
   app.get('/api/v1/rooms/:room_id/availability', asyncRoute(async (req, res) => {
     const roomId = validate(uuid, req.params.room_id);

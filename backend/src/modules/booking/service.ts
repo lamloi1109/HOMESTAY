@@ -183,6 +183,8 @@ export interface StaffBookingInput extends Omit<BookingInput, 'guest_email'> {
   paid: boolean;
   /** Where the guest booked: phone, Zalo, WeChat, a booking site, walk-in… */
   channel: BookingChannel;
+  /** Null until staff know it; a foreign guest's stay must be registered with the police. */
+  guest_nationality?: string | null;
 }
 export const BOOKING_CHANNELS = ['web', 'phone', 'zalo', 'wechat', 'booking', 'agoda', 'airbnb', 'walk_in', 'other'] as const;
 export type BookingChannel = typeof BOOKING_CHANNELS[number];
@@ -209,11 +211,11 @@ export async function createStaffBooking(pool: Pool, orgId: string, input: Staff
       const nights = await quoteNights(db, room.room_type_id, input.check_in, input.check_out);
       const booking = (await db.query<BookingRecord>(`
         INSERT INTO bookings (id,code,org_id,property_id,room_id,user_id,guest_name,guest_email,guest_phone,num_guests,
-          check_in,check_out,status,expires_at,version,total_amount,currency,note,channel)
-        VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,'confirmed',NULL,0,$12,'VND',$13,$14)
+          check_in,check_out,status,expires_at,version,total_amount,currency,note,channel,guest_nationality)
+        VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,'confirmed',NULL,0,$12,'VND',$13,$14,$15)
         RETURNING ${bookingFields}`, [randomUUID(), bookingCode(), orgId, room.property_id, room.id,
           input.guest_name.trim(), input.guest_email.trim(), input.guest_phone?.trim() || null, input.num_guests,
-          input.check_in, input.check_out, input.total_amount ?? sumPrices(nights), input.note?.trim() || null, input.channel])).rows[0]!;
+          input.check_in, input.check_out, input.total_amount ?? sumPrices(nights), input.note?.trim() || null, input.channel, input.guest_nationality?.trim() || null])).rows[0]!;
       for (const night of nights) {
         await db.query('INSERT INTO booking_nights (id,booking_id,room_id,night,price) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), booking.id, room.id, night.night, night.price]);
       }
@@ -322,7 +324,11 @@ export async function transitionBooking(pool: Pool, id: string, expectedVersion:
     }
     if (action === 'cancel') await db.query('DELETE FROM booking_nights WHERE booking_id=$1', [id]);
     // Leaving early frees tonight and later nights so the room can be sold again.
-    if (action === 'check_out') await db.query(`DELETE FROM booking_nights WHERE booking_id=$1 AND night >= ${vietnamToday}`, [id]);
+    if (action === 'check_out') {
+      await db.query(`DELETE FROM booking_nights WHERE booking_id=$1 AND night >= ${vietnamToday}`, [id]);
+      // The guest has gone, so the room needs cleaning before the next one arrives.
+      await db.query(`UPDATE rooms SET housekeeping='dirty', housekeeping_updated_at=now() WHERE id=$1`, [result.rows[0].room_id]);
+    }
     return result.rows[0];
   });
 }

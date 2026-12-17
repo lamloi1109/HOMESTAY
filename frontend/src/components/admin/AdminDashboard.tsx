@@ -26,7 +26,7 @@ import { NoPermission } from "./NoPermission";
 import { PricingView } from "./PricingView";
 import { RevenueView } from "./RevenueView";
 import { LeasesView } from "./LeasesView";
-import { StatusView } from "./StatusView";
+import { TodayView } from "./TodayView";
 import { UnitsView } from "./UnitsView";
 
 type View = "status" | "calendar" | "pricing" | "revenue" | "inbox" | "units" | "leases";
@@ -34,7 +34,7 @@ type Resource = "inquiries" | "units" | "leases";
 // Which admin lists each view reads; any 403 among them replaces the view with the notice.
 // The calendar and pricing views load their own data and show the notice themselves.
 const VIEW_NEEDS: Record<View, Resource[]> = {
-  status: ["units", "inquiries", "leases"],
+  status: [],
   calendar: [],
   pricing: [],
   revenue: [],
@@ -44,7 +44,7 @@ const VIEW_NEEDS: Record<View, Resource[]> = {
 };
 
 const VIEWS: Array<{ id: View; label: string; eyebrow: string; title: string; icon: string }> = [
-  { id: "status", label: "Tình Trạng Căn Hộ", eyebrow: "Vận Hành Hằng Ngày", title: "Tình Trạng Căn Hộ", icon: "door-open" },
+  { id: "status", label: "Hôm Nay", eyebrow: "Vận Hành Hằng Ngày", title: "Hôm Nay", icon: "door-open" },
   { id: "calendar", label: "Lịch Đặt Phòng", eyebrow: "Booking Theo Đêm", title: "Lịch Đặt Phòng", icon: "calendar-check" },
   { id: "pricing", label: "Bảng Giá", eyebrow: "Giá Theo Mùa & Cuối Tuần", title: "Bảng Giá Phòng", icon: "credit-card" },
   { id: "revenue", label: "Doanh Thu", eyebrow: "Báo Cáo Theo Tháng", title: "Doanh Thu", icon: "landmark" },
@@ -157,7 +157,7 @@ export function AdminDashboard() {
       <div className="p-5 sm:p-8 lg:p-10">
         {!org ? <p role="status" className="border border-[var(--hairline-strong)] bg-[var(--surface-raised)] p-8 font-italic italic text-[var(--text-muted)]">Tài khoản chưa thuộc org nào. Liên hệ quản trị viên để được cấp quyền.</p> : <>
         {VIEW_NEEDS[view].some((resource) => forbidden.has(resource)) ? <NoPermission /> : <>
-        {view === "status" && <StatusView units={units} inquiries={inquiries} leases={leases} />}
+        {view === "status" && <TodayView org={org} />}
         {view === "calendar" && <CalendarView key={calendarOpen.key} org={org} initialDrawer={calendarOpen.drawer} />}
         {view === "pricing" && <PricingView org={org} />}
         {view === "revenue" && <RevenueView org={org} />}

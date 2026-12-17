@@ -308,6 +308,7 @@ export function CalendarView({ org, initialDrawer = null }: { org: AdminOrg; ini
         <Field label="Điện thoại / Zalo / WeChat"><input maxLength={32} autoCapitalize="off" value={bookingForm.guest_phone} onChange={(event) => changeBooking("guest_phone", event.target.value)} className="admin-field" /></Field>
         <Field label="Email (tuỳ chọn)"><input type="email" value={bookingForm.guest_email} onChange={(event) => changeBooking("guest_email", event.target.value)} className="admin-field" /></Field>
       </div>
+      <Field label="Quốc tịch (khách nước ngoài cần khai báo tạm trú)"><input maxLength={120} placeholder="Để trống nếu chưa biết" value={bookingForm.guest_nationality} onChange={(event) => changeBooking("guest_nationality", event.target.value)} className="admin-field" /></Field>
       <div className="grid sm:grid-cols-2 gap-4">
         <Field label="Số khách"><input type="number" min="1" max="40" step="1" required value={bookingForm.num_guests} onChange={(event) => changeBooking("num_guests", event.target.value)} className="admin-field" /></Field>
         <Field label="Tổng tiền (VNĐ)"><input inputMode="numeric" placeholder="Để trống = theo bảng giá" value={bookingForm.total_amount} onChange={(event) => changeBooking("total_amount", event.target.value)} className="admin-field" /></Field>

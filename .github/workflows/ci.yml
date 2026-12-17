@@ -86,3 +86,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+
+      # Thử sao lưu rồi khôi phục trên database tạm, để chắc script sao lưu hằng đêm còn chạy đúng.
+      - name: Backup and restore round trip
+        # Dùng pg_dump 16 cho khớp service Postgres 16, kể cả khi runner có bản mới hơn.
+        run: |
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          scripts/backup/test-roundtrip.sh
+        env:
+          ADMIN_DATABASE_URL: postgresql://homestay:homestay@127.0.0.1:5432/postgres

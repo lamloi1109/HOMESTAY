@@ -1,0 +1,109 @@
+# Sao lưu database thật mỗi đêm lúc 02:00 giờ Việt Nam, thử khôi phục, rồi mã hoá và tải lên R2.
+#
+# Cần các secret trong Settings > Secrets and variables > Actions:
+#   BACKUP_DATABASE_URL   chuỗi kết nối database thật (nên là tài khoản chỉ đọc)
+#   BACKUP_PASSPHRASE     mật khẩu mã hoá bản sao lưu; cất ở nơi khác ngoài GitHub, mất là không mở được
+#   R2_BUCKET, R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+# Có thể đặt biến PG_MAJOR (Variables) cho khớp bản Postgres của server, mặc định 16.
+# Chưa có BACKUP_DATABASE_URL thì job chỉ ghi chú và kết thúc, không báo lỗi.
+# Lịch chỉ chạy khi file này nằm trên nhánh main. Job lỗi thì GitHub gửi email cho người sửa
+# dòng cron gần nhất. Repo public không có hoạt động 60 ngày thì GitHub tự tắt lịch.
+
+name: Nightly backup
+
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      # Database tạm để thử khôi phục bản vừa sao lưu, xoá theo job.
+      restore:
+        image: postgres:${{ vars.PG_MAJOR || '16' }}-alpine
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore
+          POSTGRES_DB: restore_check
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U restore"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      RESTORE_DATABASE_URL: postgresql://restore:restore@127.0.0.1:5433/restore_check
+
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::notice::Chưa đặt secret BACKUP_DATABASE_URL nên chưa sao lưu."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Install Postgres client
+        if: steps.config.outputs.ready == 'true'
+        env:
+          PG_MAJOR: ${{ vars.PG_MAJOR || '16' }}
+        run: |
+          if [ -x "/usr/lib/postgresql/$PG_MAJOR/bin/pg_dump" ]; then
+            echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
+            exit 0
+          fi
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -qq "postgresql-client-$PG_MAJOR" >/dev/null
+          echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
+
+      - name: Back up
+        if: steps.config.outputs.ready == 'true'
+        id: dump
+        env:
+          BACKUP_DIR: ${{ runner.temp }}/backups
+        run: |
+          file=$(scripts/backup/backup.sh)
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Restore into a scratch database and compare row counts
+        if: steps.config.outputs.ready == 'true'
+        env:
+          DUMP: ${{ steps.dump.outputs.file }}
+        run: scripts/backup/restore-check.sh "$DUMP"
+
+      - name: Encrypt and upload to R2
+        if: steps.config.outputs.ready == 'true'
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          # AWS CLI mới gửi checksum CRC mà R2 có thể từ chối.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          DUMP: ${{ steps.dump.outputs.file }}
+        run: scripts/backup/upload.sh "$DUMP"

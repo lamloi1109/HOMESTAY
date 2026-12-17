@@ -119,6 +119,16 @@ booking đã hủy/hết hạn và booking đã có bút toán; memo có chữ "
      AND b.check_in <= l.end_date AND b.check_out > l.start_date;
    ```
 
+### Checklist deploy: bảng Hôm nay (PR "today board")
+
+Bản này thêm migration `003_today_board`: cột `rooms.housekeeping` (mọi phòng bắt đầu là `clean`),
+`rooms.housekeeping_updated_at`, `bookings.guest_nationality` (booking cũ để trống = chưa biết) và
+`bookings.residence_registered_at`. Như bản trước: **backup, chạy `node dist/db/migrate.js`, rồi mới
+chạy code mới**. Migration chạy được với code cũ.
+
+Sau khi deploy, mục "Cần khai báo tạm trú" sẽ liệt kê mọi khách đêm đang ở mà chưa ghi quốc tịch.
+Nhân viên ghi quốc tịch (khách Việt Nam tự biến mất khỏi danh sách) hoặc bấm "Đã khai báo".
+
 ### Checklist deploy: bảo mật
 
 1. **Đăng ký công khai đã tắt.** `POST /api/v1/auth/register` trả 403 trừ khi đặt

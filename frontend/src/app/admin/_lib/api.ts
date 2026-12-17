@@ -1,5 +1,6 @@
 import type { BookingAction, CalendarBlock, CalendarBooking, CalendarData, RoomBlockPayload, StaffBookingPayload } from "./calendar";
 import type { PricedRoomType, PriceRule, PriceRulePayload } from "./pricing";
+import type { Housekeeping, TodayData, TodayRoom } from "./today";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const TOKEN_KEY = "gaoji-admin-token";
@@ -219,3 +220,41 @@ export const updatePriceRule = (id: string, data: PriceRulePayload) =>
   request<PriceRule>(`/api/v1/price-rules/${id}`, { method: "PUT", body: JSON.stringify(data) });
 
 export const deletePriceRule = (id: string) => request<void>(`/api/v1/price-rules/${id}`, { method: "DELETE" });
+
+export type { Housekeeping, TodayData, TodayRoom, TodayStay } from "./today";
+
+/** Bảng Hôm nay: khách đến, khách đi, phòng cần dọn, khách nước ngoài chưa khai báo tạm trú. Bỏ trống date là hôm nay giờ Việt Nam. */
+export const getToday = (orgId: string, date?: string) =>
+  request<TodayData>(`/api/v1/orgs/${orgId}/today${date ? `?${new URLSearchParams({ date }).toString()}` : ""}`);
+
+export const setRoomHousekeeping = (roomId: string, housekeeping: Housekeeping) =>
+  request<Pick<TodayRoom, "id" | "code" | "housekeeping" | "housekeeping_updated_at">>(
+    `/api/v1/rooms/${roomId}/housekeeping`, { method: "PATCH", body: JSON.stringify({ housekeeping }) });
+
+/** Ghi quốc tịch khách đêm, hoặc đánh dấu đã khai báo tạm trú. */
+export const updateBookingGuest = (bookingId: string, data: { guest_nationality?: string | null; residence_registered?: boolean }) =>
+  request<{ id: string; code: string; guest_nationality: string | null; residence_registered_at: string | null }>(
+    `/api/v1/bookings/${bookingId}/guest`, { method: "PATCH", body: JSON.stringify(data) });
+export type { MonthlyRevenue, NightlyRevenueRow, MonthlyRevenueRow } from "./revenue";
+export const getMonthlyRevenue = (orgId: string, month: string) =>
+  request<import("./revenue").MonthlyRevenue>(`/api/v1/orgs/${orgId}/revenue/monthly?month=${encodeURIComponent(month)}`);
+
+/** Tải file CSV doanh thu: cần gửi kèm token nên không dùng được link thường. */
+export async function downloadRevenueCsv(orgId: string, month: string): Promise<Blob> {
+  const token = getToken();
+  if (!token) throw new AdminApiError(401, "Bạn cần đăng nhập để tiếp tục.");
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/orgs/${orgId}/revenue/monthly.csv?month=${encodeURIComponent(month)}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+    });
+  } catch {
+    throw new AdminApiError(0, "Không thể kết nối máy chủ. Kiểm tra backend rồi thử lại.");
+  }
+  if (!response.ok) {
+    const message = await parseError(response);
+    if (response.status === 401) clearAdminSession();
+    throw new AdminApiError(response.status, message);
+  }
+  return response.blob();
+}

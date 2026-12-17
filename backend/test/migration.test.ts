@@ -65,13 +65,19 @@ test('adopting a populated legacy head preserves accounts, booking codes, operat
     const before = await records(ctx.pool);
     await migrate(ctx.pool);
     await migrate(ctx.pool);
-    // Every existing record is untouched; later migrations add new, empty tables and bookings get channel 'web'.
+    // Every existing record is untouched; later migrations add new, empty tables and new columns with defaults:
+    // bookings get channel 'web' and no nationality yet, rooms start clean.
     // This booking already has ledger rows, so the revenue back-fill leaves it alone.
     // Inquiries gain an empty WeChat ID and language.
     const bookingRows = before.bookings as Array<{ row: Record<string, unknown> }>;
     const inquiryRows = (before.inquiries ?? []) as Array<{ row: Record<string, unknown> }>;
-    assert.deepEqual(await records(ctx.pool), { ...before, room_blocks: [], bookings: bookingRows.map(({ row }) => ({ row: { ...row, channel: 'web' } })),
-      inquiries: inquiryRows.map(({ row }) => ({ row: { ...row, wechat: null, language: null } })) });
+    const roomRows = before.rooms as Array<{ row: Record<string, unknown> }>;
+    assert.deepEqual(await records(ctx.pool), {
+      ...before, room_blocks: [],
+      bookings: bookingRows.map(({ row }) => ({ row: { ...row, channel: 'web', guest_nationality: null, residence_registered_at: null } })),
+      rooms: roomRows.map(({ row }) => ({ row: { ...row, housekeeping: 'clean', housekeeping_updated_at: null } })),
+      inquiries: inquiryRows.map(({ row }) => ({ row: { ...row, wechat: null, language: null } })),
+    });
     await request(ctx.app).post('/api/v1/auth/login')
       .send({ email: 'owner@example.com', password: 'demo-test-password' }).expect(200);
     const lookup = await request(ctx.app).get('/api/v1/bookings/LEGACY35').expect(200);

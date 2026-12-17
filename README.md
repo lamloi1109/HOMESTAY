@@ -117,6 +117,13 @@ Làm theo đúng thứ tự, trong cùng một lần release:
    nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
    trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
    hỏng request của khách.
+### Checklist deploy: form hỏi phòng 4 thứ tiếng và WeChat
+
+Bản này thêm migration `004_inquiry_wechat`: cột `inquiries.wechat` và `inquiries.language`, và cho
+phép `inquiries.phone` để trống khi khách để lại WeChat (cần ít nhất một trong hai). Chạy
+`node dist/db/migrate.js` trước khi chạy code backend mới. Deploy backend trước frontend: frontend mới
+gửi được yêu cầu chỉ có WeChat, còn backend cũ bắt buộc số điện thoại nên sẽ từ chối các yêu cầu đó.
+
 ### Checklist deploy: nhân viên nhập booking và khoá ngày (PR "staff bookings")
 
 Bản này thêm migration `002_room_blocks`: bảng `room_blocks`, cột `bookings.channel` (booking cũ nhận
@@ -185,6 +192,42 @@ Xem [migration, cutover và rollback](docs/backend-migration.md) trước khi tr
 và [HTTP contract baseline](docs/backend-api-contract.md) để tra endpoint.
 Python `backend/app`, `tests` và Alembic `migrations` được giữ làm reference/rollback;
 chúng không tham gia build, test hay startup Node. Không chạy test Python cũ trên DB đang sử dụng.
+
+## Sao lưu database
+
+Workflow `Nightly backup` (`.github/workflows/backup.yml`) chạy mỗi đêm lúc 02:00 giờ Việt Nam:
+sao lưu database bằng `pg_dump`, khôi phục thử vào một database tạm và so số dòng từng bảng, rồi mới
+mã hoá (AES-256) và tải lên R2. Bản sao lưu có thông tin cá nhân của khách nên không bao giờ được tải
+lên khi chưa mã hoá. Khôi phục thử không khớp thì job đỏ và GitHub gửi email cho người sửa lịch chạy
+gần nhất. Lịch chỉ chạy sau khi workflow nằm trên `main`.
+
+Bật lên khi đã có server:
+
+1. Tạo bucket R2 riêng cho sao lưu (không dùng chung bucket ảnh), đặt lifecycle rule xoá file trong
+   `daily/` sau 30 ngày, và tạo API token chỉ có quyền ghi vào bucket đó.
+2. Tạo tài khoản Postgres chỉ đọc cho việc sao lưu (`GRANT pg_read_all_data`).
+3. Trong GitHub, Settings > Secrets and variables > Actions, thêm `BACKUP_DATABASE_URL`,
+   `BACKUP_PASSPHRASE`, `R2_BUCKET`, `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+   Nếu server không phải Postgres 16, thêm biến `PG_MAJOR`.
+4. Cất `BACKUP_PASSPHRASE` ở một chỗ khác ngoài GitHub (ví dụ trình quản lý mật khẩu). Mất mật khẩu
+   này thì không mở được bản sao lưu nào.
+5. Vào tab Actions, chạy tay `Nightly backup` một lần và xem có file trong R2.
+
+Khôi phục khi cần:
+
+```sh
+export AWS_REQUEST_CHECKSUM_CALCULATION=when_required AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+for f in dump counts; do
+  aws s3 cp --endpoint-url "$R2_ENDPOINT" "s3://$R2_BUCKET/daily/homestay-<ngày>.$f.gpg" .
+  gpg --batch --pinentry-mode loopback --passphrase-file pass.txt --output "homestay-<ngày>.$f" --decrypt "homestay-<ngày>.$f.gpg"
+done
+RESTORE_DATABASE_URL=postgresql://<tài khoản của app>@.../database_trong backend/scripts/backup/restore-check.sh homestay-<ngày>.dump
+rm pass.txt homestay-<ngày>.dump homestay-<ngày>.counts
+```
+
+`restore-check.sh` chỉ khôi phục vào database trống, nên phải tạo database mới rồi trỏ app sang đó.
+Bảng khôi phục thuộc về tài khoản chạy lệnh, nên hãy chạy bằng chính tài khoản Postgres của app.
+CI chạy `backend/scripts/backup/test-roundtrip.sh` ở mọi PR để chắc các script này còn chạy đúng.
 
 ## Booking
 

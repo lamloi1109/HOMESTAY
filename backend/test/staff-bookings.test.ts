@@ -36,6 +36,8 @@ test('staff enter a booking from chat: confirmed at once, priced by the rate tab
     assert.match(created.body.code, /^BK[0-9A-Z]{8}$/);
     assert.equal(created.body.channel, 'phone'); // staff default; web bookings keep 'web'
     assert.deepEqual(await unavailable(ctx, f, 0, 10), [day(3), day(4)]);
+    // Paid with no amount typed is refused: the money recorded must be what staff entered.
+    assert.equal((await staffBooking(ctx, f, { check_in: day(6), check_out: day(7), paid: true })).status, 422);
 
     const calendar = await request(ctx.app).get(`/api/v1/orgs/${f.orgId}/calendar`).query({ from: day(0), to: day(10) })
       .auth(f.staffToken, { type: 'bearer' }).expect(200);
@@ -144,6 +146,13 @@ test('a monthly lease holds its unit through its end date, and cannot be signed 
     assert.equal((await staffBooking(ctx, f, { check_in: day(8), check_out: day(11) })).status, 409);
     assert.equal((await publicHold(ctx, f, 21, 22)).status, 201);
     assert.equal((await block(ctx, f, { start_date: day(15), end_date: day(16) })).status, 409);
+    // With a second unit of the same type, the search lists neither while the lease holds the property.
+    await ctx.pool.query("INSERT INTO rooms(id,room_type_id,code,status) VALUES($1,$2,'T102','active')", [randomUUID(), f.roomTypeId]);
+    const during = await request(ctx.app).get(`/api/v1/room-types/${f.roomTypeId}/available-rooms`).query({ check_in: day(12), check_out: day(14) });
+    assert.equal(during.status, 200);
+    assert.deepEqual(during.body, []);
+    const after = await request(ctx.app).get(`/api/v1/room-types/${f.roomTypeId}/available-rooms`).query({ check_in: day(25), check_out: day(26) });
+    assert.equal(after.body.length, 2);
 
     // Extending the lease into a sold night is refused; other edits still work.
     const extend = (end: number) => request(ctx.app).patch(`/api/v1/admin/leases/${signed.body.id}`)

@@ -5,6 +5,7 @@ import React from "react";
 import { useLanguage, type LanguageCode } from "@/context/LanguageContext";
 import { Icon } from "./gaoji/Icon";
 import { Logo } from "./gaoji/Logo";
+import { POLICY_TEXT } from "@/lib/policyText";
 
 const FOOTER_DATA: Record<
   LanguageCode,
@@ -272,6 +273,9 @@ export function Footer() {
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans text-xs uppercase tracking-[0.15em] text-[var(--paper-150)]/50">
           <span>{t.footNote}</span>
           <div className="flex items-center gap-6">
+            <Link href="/policies" className="no-underline text-inherit hover:text-[var(--gold-050)] transition-colors">
+              {POLICY_TEXT[lang]?.footerLink ?? POLICY_TEXT.vi.footerLink}
+            </Link>
             <span>{t.langsNote}</span>
             <span>{t.currency}</span>
           </div>

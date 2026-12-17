@@ -2,7 +2,8 @@ import type { Config } from './config.js';
 
 /** Owner-facing events (#49). Expired holds deliberately have no event. */
 export type NotificationEvent =
-  | { type: 'inquiry_created'; guest_name: string; phone: string; zalo: string | null; unit_code: string | null;
+  | { type: 'inquiry_created'; guest_name: string; phone: string | null; zalo: string | null; wechat?: string | null;
+      language?: string | null; unit_code: string | null;
       property_name: string | null; checkin_date: string | null; channel: string }
   | ({ type: 'booking_created' | 'booking_paid' | 'booking_cancelled' } & BookingNotice);
 
@@ -33,7 +34,9 @@ const nights = (from: string, to: string) => Math.round((Date.parse(to) - Date.p
 export function formatNotification(event: NotificationEvent): string {
   if (event.type === 'inquiry_created') {
     const unit = [event.unit_code, event.property_name].filter(Boolean).join(' – ') || 'Chưa chọn căn';
-    return ['Yêu cầu tư vấn mới', `Khách: ${event.guest_name}`, `SĐT: ${event.phone}`, `Zalo: ${event.zalo ?? '—'}`,
+    const language = event.language ? { vi: 'Tiếng Việt', en: 'Tiếng Anh', cn: 'Tiếng Trung (giản thể)', tw: 'Tiếng Trung (phồn thể)' }[event.language] ?? event.language : null;
+    return ['Yêu cầu tư vấn mới', `Khách: ${event.guest_name}`, `SĐT: ${event.phone ?? '—'}`, `Zalo: ${event.zalo ?? '—'}`,
+      ...(event.wechat ? [`WeChat: ${event.wechat}`] : []), ...(language ? [`Ngôn ngữ web khách dùng: ${language}`] : []),
       `Căn: ${unit}`, `Ngày nhận: ${event.checkin_date ? dmy(event.checkin_date) : 'Chưa chọn'}`,
       `Kênh: ${CHANNEL_LABEL[event.channel] ?? event.channel}`].join('\n');
   }

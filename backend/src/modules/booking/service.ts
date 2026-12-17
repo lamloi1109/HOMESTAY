@@ -88,7 +88,7 @@ export const TAKEN_BY_LEASE = 'căn đang có hợp đồng thuê tháng trong k
 export const TAKEN_BY_BLOCK = 'phòng đang bị khoá trong khoảng ngày này';
 /** Nights a monthly lease holds: from start_date through end_date, the last day being still the tenant's night. */
 const leaseOverlaps = (from: string, to: string) => `l.start_date < ${to}::date AND l.end_date >= ${from}::date`;
-const leaseOnRoom = (room: string) => `l.property_id=(SELECT rt.property_id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.id=${room})`;
+const leaseOnRoom = (room: string) => `l.property_id=(SELECT rt.property_id FROM rooms lr JOIN room_types rt ON rt.id=lr.room_type_id WHERE lr.id=${room})`;
 const blockOverlaps = (from: string, to: string) => `rb.start_date < ${to}::date AND rb.end_date > ${from}::date`;
 
 /**

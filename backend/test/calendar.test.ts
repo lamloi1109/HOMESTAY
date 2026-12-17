@@ -32,18 +32,22 @@ test('the org calendar returns rooms and the stays overlapping the range, by sta
     const checkedOut = await hold(secondRoom, 9, 10);
     await act(checkedOut.id, 'confirm', 0);
     await ctx.pool.query("UPDATE bookings SET status='checked_out' WHERE id=$1", [checkedOut.id]);
+    // A finished stay whose money was recorded leaves the calendar; one still unpaid stays so it is not forgotten.
+    const paidOut = await hold(f.roomId, 5, 6);
+    await act(paidOut.id, 'mark-paid', 0);
+    await ctx.pool.query("UPDATE bookings SET status='checked_out' WHERE id=$1", [paidOut.id]);
 
     const response = await request(ctx.app).get(`/api/v1/orgs/${f.orgId}/calendar`).query({ from: day(3), to: day(10) })
       .auth(f.staffToken, { type: 'bearer' }).expect(200);
     assert.deepEqual(response.body.rooms.map((r: { code: string }) => r.code), ['T101', 'T102']);
     assert.deepEqual(response.body.rooms[0].room_type, { id: f.roomTypeId, name: 'Standard' });
     assert.deepEqual(response.body.rooms[0].property, { id: f.propertyId, name: 'Test Property' });
-    assert.deepEqual(response.body.bookings.map((b: { id: string }) => b.id).sort(), [pending.id, confirmed.id, checkedIn.id].sort());
+    assert.deepEqual(response.body.bookings.map((b: { id: string }) => b.id).sort(), [pending.id, confirmed.id, checkedIn.id, checkedOut.id].sort());
     const shown = response.body.bookings.find((b: { id: string }) => b.id === pending.id);
     assert.equal(shown.guest_phone, '0900');
     assert.equal(shown.status, 'pending');
     assert.equal(shown.version, 0);
-    assert.ok(![endsAtFrom.id, startsAtTo.id, cancelled.id, expired.id, checkedOut.id].some(id => response.body.bookings.some((b: { id: string }) => b.id === id)));
+    assert.ok(![endsAtFrom.id, startsAtTo.id, cancelled.id, expired.id, paidOut.id].some(id => response.body.bookings.some((b: { id: string }) => b.id === id)));
   } finally { await ctx.close(); }
 });
 

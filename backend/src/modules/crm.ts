@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
-import { type AppContext, asyncRoute, HttpError, requireAnyOrg, requirePermission, requireUser, validate, type User } from '../core.js';
+import { type AppContext, asyncRoute, HttpError, requireAnyOrg, requirePermission, requireUser, transaction, validate, type User } from '../core.js';
+import { assertLeaseNightsFree } from './booking/service.js';
 import { dateOnly, getProperty, insertRow, money, optionalText, propertyDetail, propertyFields, unitUpdate, updateRow, uuid } from './catalog.js';
 import type { StorageService } from './storage.js';
 import { publish } from '../notifier.js';
@@ -25,6 +26,10 @@ const unitMissing = 'Căn hộ không tồn tại';
 const utcToday = "(now() AT TIME ZONE 'UTC')::date";
 const leaseSelect = `SELECT l.*,p.unit_code,p.name AS property_name,(l.end_date-${utcToday})::integer AS days_remaining FROM leases l LEFT JOIN properties p ON p.id=l.property_id`;
 const serviceFields = 'id,org_id,name,category,price,price_unit,description,icon,is_active,sort_order,created_at,updated_at';
+
+const shiftDay = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+const dayBefore = (iso: string) => shiftDay(iso, -1);
+const dayAfter = (iso: string) => shiftDay(iso, 1);
 
 const SUCCESS_MESSAGE = 'Yêu cầu của bạn đã được tiếp nhận thành công. Gao Ji House sẽ liên hệ phản hồi qua Zalo / Số điện thoại trong vòng 2 giờ.';
 
@@ -134,12 +139,32 @@ export class CrmService {
   async createLease(user: User, body: z.infer<typeof leaseCreate>) {
     const prop = await getProperty(this.ctx, body.property_id, unitMissing);
     await requirePermission(this.ctx, user, prop.org_id, 'booking:write');
-    const row = await insertRow(this.ctx.pool, 'leases', {org_id: prop.org_id, ...body, phone: body.phone ?? null, note: body.note ?? null}); return leaseById(this.ctx, row.id);
+    // A lease holds its unit's nights, so it cannot be signed over nights already booked or blocked.
+    const row = await transaction(this.ctx.pool, async db => {
+      await assertLeaseNightsFree(db, body.property_id, body.start_date, body.end_date);
+      return insertRow(db, 'leases', {org_id: prop.org_id, ...body, phone: body.phone ?? null, note: body.note ?? null});
+    });
+    return leaseById(this.ctx, row.id);
   }
   async updateLease(user: User, id: string, body: z.infer<typeof leaseUpdate>) {
-    const current = await leaseById(this.ctx, id);
-    await requirePermission(this.ctx, user, current.org_id, 'booking:write');
-    await updateRow(this.ctx.pool, 'leases', id, body); return leaseById(this.ctx, id);
+    const currentLease = await leaseById(this.ctx, id);
+    await requirePermission(this.ctx, user, currentLease.org_id, 'booking:write');
+    await transaction(this.ctx.pool, async db => {
+      // Only nights the edit adds can collide; the lease's current nights are already its own.
+      // Read those nights under a row lock so two edits in a row cannot both skip the check.
+      const locked = (await db.query<{ start_date: string; end_date: string }>(
+        'SELECT start_date::text, end_date::text FROM leases WHERE id=$1 FOR UPDATE', [id])).rows[0];
+      if (!locked) throw new HttpError(404, 'Hợp đồng không tồn tại');
+      if (body.start_date || body.end_date) {
+        const current = { ...locked, property_id: currentLease.property_id };
+        const start = body.start_date ?? current.start_date; const end = body.end_date ?? current.end_date;
+        if (start < current.start_date) await assertLeaseNightsFree(db, current.property_id, start, end < current.start_date ? end : dayBefore(current.start_date));
+        if (end > current.end_date) await assertLeaseNightsFree(db, current.property_id, start > current.end_date ? start : dayAfter(current.end_date), end);
+        if (end < start) throw new HttpError(422, 'Ngày kết thúc hợp đồng phải từ ngày bắt đầu trở đi');
+      }
+      await updateRow(db, 'leases', id, body);
+    });
+    return leaseById(this.ctx, id);
   }
 }
 

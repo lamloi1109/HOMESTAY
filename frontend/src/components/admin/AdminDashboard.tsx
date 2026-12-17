@@ -17,9 +17,9 @@ import {
   listAdminUnits,
   listMyOrgs,
 } from "@/app/admin/_lib/api";
-import { pickAdminOrg } from "@/app/admin/_lib/calendar";
+import { canWriteBookings, pickAdminOrg } from "@/app/admin/_lib/calendar";
 import { Button, Icon, Logo } from "@/components/gaoji";
-import { CalendarView } from "./CalendarView";
+import { CalendarView, type CalendarDrawer } from "./CalendarView";
 import { InquiryView } from "./InquiryView";
 import { NoPermission } from "./NoPermission";
 import { PricingView } from "./PricingView";
@@ -63,6 +63,8 @@ export function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  // "Thêm booking" ở đầu trang mở lịch với form nhập sẵn; key mới để lịch mở lại form mỗi lần bấm.
+  const [calendarOpen, setCalendarOpen] = useState<{ key: number; drawer: CalendarDrawer }>({ key: 0, drawer: null });
 
   useEffect(() => {
     let active = true;
@@ -116,7 +118,14 @@ export function AdminDashboard() {
   const active = VIEWS.find((item) => item.id === view) ?? VIEWS[0];
   const newCount = inquiries.filter((item) => item.stage === "new").length;
   const todayLabel = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
-  function openNewRequest() { setView("inbox"); }
+  function openNewBooking() {
+    setView("calendar");
+    setCalendarOpen((current) => ({ key: current.key + 1, drawer: { kind: "new-booking" } }));
+  }
+  function openView(id: View) {
+    setView(id);
+    if (id === "calendar") setCalendarOpen((current) => ({ key: current.key, drawer: null }));
+  }
   const replaceInquiry = (value: AdminInquiry) => setInquiries((items) => items.map((item) => item.id === value.id ? value : item));
   const replaceUnit = (value: AdminUnit) => setUnits((items) => items.map((item) => item.id === value.id ? value : item));
   const replaceLease = (value: AdminLease) => setLeases((items) => items.map((item) => item.id === value.id ? value : item));
@@ -133,17 +142,17 @@ export function AdminDashboard() {
     <aside className="w-full lg:w-[260px] lg:min-h-screen lg:sticky lg:top-0 lg:self-start bg-[var(--jade-900)] text-[var(--gold-050)] flex flex-col border-r border-[rgba(212,175,55,.22)] shrink-0">
       <div className="p-5 border-b border-[rgba(212,175,55,.22)] grid gap-2 justify-items-start"><Logo variant="dark" size="sm" showTagline={false} /><span className="font-sans text-[.625rem] font-semibold uppercase tracking-[.18em] text-[rgba(250,243,234,.55)]">Bảng điều hành nội bộ</span></div>
       <nav aria-label="Khu vực quản trị" className="p-0 flex lg:grid overflow-x-auto gap-px bg-[rgba(212,175,55,.16)]">
-        {VIEWS.map((item) => <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => setView(item.id)} className={`flex-none lg:w-full min-h-13 px-4 lg:px-5 flex items-center gap-3 font-sans text-xs font-semibold uppercase tracking-[.12em] text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--gold-500)] ${view === item.id ? "bg-[var(--jade-700)] text-[var(--gold-050)]" : "bg-[var(--jade-900)] text-[rgba(250,243,234,.62)] hover:text-white"}`}><Icon name={item.icon} size={18} /><span className="flex-1 whitespace-nowrap">{item.label}</span>{item.id === "inbox" && newCount > 0 && <span className="min-w-6 px-1.5 py-0.5 bg-[var(--gold-500)] text-[var(--jade-900)] text-center">{newCount}</span>}</button>)}
+        {VIEWS.map((item) => <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => openView(item.id)} className={`flex-none lg:w-full min-h-13 px-4 lg:px-5 flex items-center gap-3 font-sans text-xs font-semibold uppercase tracking-[.12em] text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--gold-500)] ${view === item.id ? "bg-[var(--jade-700)] text-[var(--gold-050)]" : "bg-[var(--jade-900)] text-[rgba(250,243,234,.62)] hover:text-white"}`}><Icon name={item.icon} size={18} /><span className="flex-1 whitespace-nowrap">{item.label}</span>{item.id === "inbox" && newCount > 0 && <span className="min-w-6 px-1.5 py-0.5 bg-[var(--gold-500)] text-[var(--jade-900)] text-center">{newCount}</span>}</button>)}
       </nav>
       <div className="mt-auto p-5 border-t border-[rgba(212,175,55,.22)] grid gap-3"><div><span className="block font-sans text-[.625rem] font-semibold uppercase tracking-[.18em] text-[rgba(250,243,234,.55)]">Đang đăng nhập</span><strong className="block font-display text-lg font-normal mt-1">{user?.full_name}</strong><span className="font-sans text-xs text-[rgba(250,243,234,.55)] break-all">{user?.email}</span>{org && <span className="block font-sans text-xs text-[rgba(250,243,234,.55)] mt-1">{org.name}</span>}</div><button type="button" onClick={logout} className="min-h-11 flex items-center gap-2 font-sans text-xs font-semibold uppercase tracking-[.14em] text-[var(--gold-500)] focus:outline-none focus:ring-2 focus:ring-[var(--gold-500)]"><Icon name="log-out" size={15} /> Đăng xuất</button><Link href="/" className="min-h-11 flex items-center gap-2 font-sans text-xs font-semibold uppercase tracking-[.14em] text-[rgba(250,243,234,.65)] hover:text-white focus:outline-none focus:ring-2 focus:ring-[var(--gold-500)]"><Icon name="arrow-left" size={15} /> Về trang khách</Link></div>
     </aside>
     <main className="flex-1 min-w-0">
-      <header className="border-b border-[var(--hairline-strong)] bg-[var(--canvas-warm)] px-5 sm:px-8 lg:px-10 py-6 flex flex-wrap gap-4 items-end justify-between"><div><span className="font-sans text-[.6875rem] font-semibold uppercase tracking-[.18em] text-[var(--gold-900)]">{active.eyebrow}</span><h1 className="font-display text-3xl sm:text-4xl font-normal leading-tight mt-1">{active.title}</h1></div><div className="flex flex-wrap items-center gap-3"><span className="font-sans text-xs font-semibold uppercase tracking-[.14em] text-[var(--text-muted)]">{todayLabel}</span><Button type="button" variant="primary" size="sm" icon="calendar-check" onClick={openNewRequest}>Thêm Yêu Cầu Mới</Button></div></header>
+      <header className="border-b border-[var(--hairline-strong)] bg-[var(--canvas-warm)] px-5 sm:px-8 lg:px-10 py-6 flex flex-wrap gap-4 items-end justify-between"><div><span className="font-sans text-[.6875rem] font-semibold uppercase tracking-[.18em] text-[var(--gold-900)]">{active.eyebrow}</span><h1 className="font-display text-3xl sm:text-4xl font-normal leading-tight mt-1">{active.title}</h1></div><div className="flex flex-wrap items-center gap-3"><span className="font-sans text-xs font-semibold uppercase tracking-[.14em] text-[var(--text-muted)]">{todayLabel}</span>{org && canWriteBookings(org) && <Button type="button" variant="primary" size="sm" icon="plus" onClick={openNewBooking}>Thêm Booking</Button>}</div></header>
       <div className="p-5 sm:p-8 lg:p-10">
         {!org ? <p role="status" className="border border-[var(--hairline-strong)] bg-[var(--surface-raised)] p-8 font-italic italic text-[var(--text-muted)]">Tài khoản chưa thuộc org nào. Liên hệ quản trị viên để được cấp quyền.</p> : <>
         {VIEW_NEEDS[view].some((resource) => forbidden.has(resource)) ? <NoPermission /> : <>
         {view === "status" && <StatusView units={units} inquiries={inquiries} leases={leases} />}
-        {view === "calendar" && <CalendarView org={org} />}
+        {view === "calendar" && <CalendarView key={calendarOpen.key} org={org} initialDrawer={calendarOpen.drawer} />}
         {view === "pricing" && <PricingView org={org} />}
         {view === "inbox" && <InquiryView inquiries={inquiries} onChange={replaceInquiry} />}
         {view === "units" && <UnitsView units={units} onChange={replaceUnit} />}

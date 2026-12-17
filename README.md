@@ -91,6 +91,27 @@ Làm theo đúng thứ tự, trong cùng một lần release:
    nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
    trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
    hỏng request của khách.
+### Checklist deploy: nhân viên nhập booking và khoá ngày (PR "staff bookings")
+
+Bản này thêm migration `002_room_blocks`: bảng `room_blocks`, cột `bookings.channel` (booking cũ nhận
+`web`), và ghi bù bút toán doanh thu cho các thanh toán thành công trước đây chưa có trong sổ (bỏ qua
+booking đã hủy/hết hạn và booking đã có bút toán; memo có chữ "(ghi bù)" để lọc lại nếu cần).
+
+1. **Backup database**, rồi **chạy migration trước khi chạy code mới**:
+   `node dist/db/migrate.js`. Code mới đọc bảng `room_blocks` ở mọi lần kiểm tra phòng trống,
+   nên nếu chạy code trước migration thì đặt phòng sẽ lỗi 500 cho tới khi migration chạy xong.
+2. Từ bản này, bấm **Đã nhận tiền** ghi thêm bút toán vào sổ nên báo cáo doanh thu có số, gồm cả
+   phần ghi bù ở trên. Booking đã nhận tiền không hủy được trên admin nữa (chưa có hoàn tiền).
+3. Hợp đồng thuê tháng giờ chặn đặt phòng theo đêm (tính cả đêm của ngày kết thúc hợp đồng).
+   Nếu đang có booking trùng ngày hợp đồng từ trước, dữ liệu cũ vẫn giữ nguyên; chỉ lần tạo/sửa
+   mới bị chặn. Tìm các chỗ trùng cũ sau khi deploy:
+   ```sql
+   SELECT b.code, b.check_in, b.check_out, l.guest_name, l.start_date, l.end_date
+   FROM bookings b JOIN leases l ON l.property_id = b.property_id
+   WHERE b.status IN ('pending','confirmed','checked_in')
+     AND b.check_in <= l.end_date AND b.check_out > l.start_date;
+   ```
+
 ### Checklist deploy: bảo mật
 
 1. **Đăng ký công khai đã tắt.** `POST /api/v1/auth/register` trả 403 trừ khi đặt

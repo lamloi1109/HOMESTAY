@@ -50,6 +50,13 @@ test('mark-paid records one manual payment and confirms the hold in one step', a
     assert.equal((await pay(prepaid.id, 0)).status, 409);
     assert.equal((await request(ctx.app).get(`/api/v1/bookings/${prepaid.code}`)).body.status, 'pending');
 
+    // A failed online attempt does not count: staff can still record the money, which replaces that row.
+    const retried = (await hold(12)).body;
+    await ctx.pool.query(`INSERT INTO payments(booking_id,provider,status,amount,currency) VALUES($1,'momo','failed',1000000,'VND')`, [retried.id]);
+    await pay(retried.id, 0).expect(200);
+    assert.deepEqual(await payments(retried.id), [{ provider: 'manual', status: 'success', amount: '1000000', currency: 'VND' }]);
+    assert.equal((await ctx.pool.query("SELECT count(*)::int AS n FROM ledger_entries WHERE booking_id=$1", [retried.id])).rows[0].n, 2);
+
     // The existing manual confirm also tells the owner the booking is paid/confirmed.
     const before = notifier.attempts;
     await request(ctx.app).post(`/api/v1/bookings/${prepaid.id}/confirm`).auth(f.staffToken, { type: 'bearer' }).send({ version: 0 }).expect(200);

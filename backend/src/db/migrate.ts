@@ -1,11 +1,21 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { Pool, type PoolClient } from 'pg';
 import { loadConfig } from '../config.js';
 
 export const LEGACY_HEAD = '1fbacdbbe084';
 const VERSION = '001_legacy_baseline';
+/** Later schema changes: `NNN_name.sql` files in ./migrations, applied once each, in name order, after the baseline. */
+const MIGRATIONS_DIR = new URL('./migrations/', import.meta.url);
+
+export async function laterMigrations(): Promise<Array<{ version: string; sql: string; checksum: string }>> {
+  const files = (await readdir(MIGRATIONS_DIR)).filter(name => /^\d{3}_[a-z0-9_]+\.sql$/.test(name)).sort();
+  return Promise.all(files.map(async name => {
+    const sql = (await readFile(new URL(name, MIGRATIONS_DIR), 'utf8')).replaceAll('\r\n', '\n');
+    return { version: name.slice(0, -4), sql, checksum: createHash('sha256').update(sql).digest('hex') };
+  }));
+}
 const identifier = (value: string) => `"${value.replaceAll('"', '""')}"`;
 
 async function signature(client: PoolClient, schema: string, tables: string[]) {
@@ -77,20 +87,26 @@ export async function migrate(pool: Pool): Promise<void> {
       }
     }
 
-    // Build the frozen baseline in an isolated scratch schema to detect drift
-    // before stamping an existing database. PostgreSQL renders both definitions.
-    const actual = await signature(client, schema, tables);
-    const reference = `homestay_baseline_${randomUUID().replaceAll('-', '')}`;
-    await client.query(`CREATE SCHEMA ${identifier(reference)}`);
-    await client.query(`SET LOCAL search_path TO ${identifier(reference)}, public`);
-    await client.query(sql);
-    const expected = await signature(client, reference, tables);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-      const difference = expected.find(row => !actual.some(item => JSON.stringify(item) === JSON.stringify(row)));
-      throw new Error(`Schema differs from the reviewed legacy baseline${difference ? `: ${difference.kind} ${difference.name}` : ''}; no migration was applied`);
+    // Once the baseline is stamped, later migrations legitimately change baseline tables,
+    // so the drift check only guards the moment a database is first adopted.
+    const stamped = existing.rows.some(row => row.tablename === 'node_migrations')
+      && (await client.query('SELECT 1 FROM node_migrations WHERE version=$1', [VERSION])).rows.length > 0;
+    if (!stamped) {
+      // Build the frozen baseline in an isolated scratch schema to detect drift
+      // before stamping an existing database. PostgreSQL renders both definitions.
+      const actual = await signature(client, schema, tables);
+      const reference = `homestay_baseline_${randomUUID().replaceAll('-', '')}`;
+      await client.query(`CREATE SCHEMA ${identifier(reference)}`);
+      await client.query(`SET LOCAL search_path TO ${identifier(reference)}, public`);
+      await client.query(sql);
+      const expected = await signature(client, reference, tables);
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        const difference = expected.find(row => !actual.some(item => JSON.stringify(item) === JSON.stringify(row)));
+        throw new Error(`Schema differs from the reviewed legacy baseline${difference ? `: ${difference.kind} ${difference.name}` : ''}; no migration was applied`);
+      }
+      await client.query(`SET LOCAL search_path TO ${identifier(schema)}, public`);
+      await client.query(`DROP SCHEMA ${identifier(reference)} CASCADE`);
     }
-    await client.query(`SET LOCAL search_path TO ${identifier(schema)}, public`);
-    await client.query(`DROP SCHEMA ${identifier(reference)} CASCADE`);
     await client.query(`CREATE TABLE IF NOT EXISTS node_migrations (
       version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
     )`);
@@ -99,6 +115,16 @@ export async function migrate(pool: Pool): Promise<void> {
       throw new Error('Applied migration checksum changed; restore the released migration');
     }
     await client.query('INSERT INTO node_migrations(version,checksum) VALUES($1,$2) ON CONFLICT(version) DO NOTHING', [VERSION, checksum]);
+    // Released migrations never change: a different checksum means the file was edited after it ran.
+    for (const migration of await laterMigrations()) {
+      const done = await client.query<{ checksum: string }>('SELECT checksum FROM node_migrations WHERE version=$1', [migration.version]);
+      if (done.rows[0]) {
+        if (done.rows[0].checksum !== migration.checksum) throw new Error(`Applied migration ${migration.version} changed; restore the released file`);
+        continue;
+      }
+      await client.query(migration.sql);
+      await client.query('INSERT INTO node_migrations(version,checksum) VALUES($1,$2)', [migration.version, migration.checksum]);
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');

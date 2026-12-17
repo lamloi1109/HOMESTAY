@@ -13,7 +13,7 @@ test('inquiries, new holds and cancellations notify the owner with their details
     const f = await seedFixture(ctx.pool);
     await request(ctx.app).post('/api/v1/inquiries').send({ guest_name: ' Lan ', phone: '0901234567', zalo: '0907654321', property_id: f.propertyId, checkin_date: day(5), channel: 'zalo' }).expect(201);
     await notifier.settle(1);
-    assert.deepEqual(notifier.events, [{ type: 'inquiry_created', guest_name: 'Lan', phone: '0901234567', zalo: '0907654321',
+    assert.deepEqual(notifier.events, [{ type: 'inquiry_created', guest_name: 'Lan', phone: '0901234567', zalo: '0907654321', wechat: null, language: null,
       unit_code: 'T101', property_name: 'Test Property', checkin_date: day(5), channel: 'zalo' }]);
 
     const made = await request(ctx.app).post('/api/v1/bookings').send({ room_id: f.roomId, check_in: day(1), check_out: day(3), guest_name: 'Minh', guest_email: 'm@example.com', guest_phone: '0911111111' }).expect(201);

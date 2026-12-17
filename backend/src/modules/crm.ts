@@ -12,9 +12,11 @@ const stage = z.enum(['new', 'talking', 'hold', 'won', 'lost']);
 const residence = z.enum(['registered', 'pending', 'expired']);
 const document = z.enum(['complete', 'missing']);
 const queryInt = z.union([z.string().regex(/^[+-]?\d+$/).transform(Number), z.number().int()]).pipe(z.number().int());
-const inquiryCreate = z.object({guest_name: z.string().min(1).max(255), phone: z.string().min(8).max(32), zalo: optionalText, email: optionalText, property_id: uuid.nullable().optional(), unit_code: optionalText, checkin_date: dateOnly.nullable().optional(), rental_term: optionalText, guest_count: z.number().int().min(1).max(20).default(2), note: optionalText, channel: channel.default('web_form'),
+// A guest leaves a phone number, a WeChat ID, or both; blank strings count as missing.
+const blankToNull = (value: unknown) => typeof value === 'string' && !value.trim() ? null : value;
+const inquiryCreate = z.object({guest_name: z.string().trim().min(1).max(255), phone: z.preprocess(blankToNull, z.string().trim().max(32).refine(s => s.replace(/\D/g, '').length >= 8, 'Số điện thoại cần ít nhất 8 chữ số').nullable().optional()), wechat: z.preprocess(blankToNull, z.string().trim().min(1).max(64).nullable().optional()), language: z.enum(['vi', 'en', 'cn', 'tw']).nullable().optional(), zalo: optionalText, email: optionalText, property_id: uuid.nullable().optional(), unit_code: optionalText, checkin_date: dateOnly.nullable().optional(), rental_term: optionalText, guest_count: z.number().int().min(1).max(20).default(2), note: optionalText, channel: channel.default('web_form'),
   // Honeypot: the form hides this field from people; anything in it means a bot filled the form.
-  website: z.string().max(500).optional()});
+  website: z.string().max(500).optional()}).refine(data => Boolean(data.phone || data.wechat), {message: 'Cần số điện thoại hoặc WeChat', path: ['phone']});
 const inquiryUpdate = z.object({stage: stage.nullable().optional(), note: optionalText, assigned_to_user_id: uuid.nullable().optional(), rental_term: optionalText, checkin_date: dateOnly.nullable().optional()});
 const inquiryQuery = z.object({stage: stage.optional(), channel: channel.optional(), search: z.string().optional(), limit: queryInt.pipe(z.number().min(1).max(100)).default(50), offset: queryInt.pipe(z.number().min(0)).default(0)});
 const serviceCreate = z.object({name: z.string().min(1).max(255), category: z.string().min(1).max(120), price: money.refine(s => Number(s) >= 0), price_unit: z.string().max(64).default('lần'), description: optionalText, icon: optionalText, is_active: z.boolean().default(true), sort_order: z.number().int().default(0)});
@@ -61,10 +63,10 @@ export class CrmService {
     if (data.property_id) prop = (await this.ctx.pool.query(`SELECT id,org_id FROM properties WHERE id=$1 AND ${publicUnit}`, [data.property_id, this.ctx.config.publicOrgSlug])).rows[0];
     else if (data.unit_code) prop = (await this.ctx.pool.query(`SELECT id,org_id FROM properties WHERE unit_code=$1 AND ${publicUnit}`, [data.unit_code, this.ctx.config.publicOrgSlug])).rows[0];
     const orgId = prop?.org_id ?? await defaultOrg(this.ctx, 500, 'Chưa cấu hình tổ chức Gaoji House trong hệ thống.');
-    const row = await insertRow(this.ctx.pool, 'inquiries', {org_id: orgId, property_id: prop?.id ?? null, guest_name: data.guest_name.trim(), phone: data.phone.trim(), zalo: data.zalo ? data.zalo.trim() : data.phone.trim(), email: data.email ? data.email.trim() : null, checkin_date: data.checkin_date ?? null, rental_term: data.rental_term ?? null, guest_count: data.guest_count, note: data.note ?? null, channel: data.channel, stage: 'new'});
+    const row = await insertRow(this.ctx.pool, 'inquiries', {org_id: orgId, property_id: prop?.id ?? null, guest_name: data.guest_name.trim(), phone: data.phone ?? null, wechat: data.wechat ?? null, language: data.language ?? null, zalo: data.zalo ? data.zalo.trim() : data.phone ?? null, email: data.email ? data.email.trim() : null, checkin_date: data.checkin_date ?? null, rental_term: data.rental_term ?? null, guest_count: data.guest_count, note: data.note ?? null, channel: data.channel, stage: 'new'});
     publish(this.ctx.notifier, async () => {
       const inquiry = await inquiryById(this.ctx, row.id);
-      return {type: 'inquiry_created', guest_name: inquiry.guest_name, phone: inquiry.phone, zalo: inquiry.zalo,
+      return {type: 'inquiry_created', guest_name: inquiry.guest_name, phone: inquiry.phone, zalo: inquiry.zalo, wechat: inquiry.wechat, language: inquiry.language,
         unit_code: inquiry.unit_code, property_name: inquiry.property_name, checkin_date: inquiry.checkin_date, channel: inquiry.channel};
     });
     return {success: true, message: SUCCESS_MESSAGE, inquiry_id: row.id};
@@ -73,7 +75,7 @@ export class CrmService {
     const params: unknown[] = [await requireAnyOrg(this.ctx, user, 'booking:read')]; const conditions: string[] = ['i.org_id=ANY($1::uuid[])'];
     if (q.stage) {params.push(q.stage); conditions.push(`i.stage=$${params.length}`);}
     if (q.channel) {params.push(q.channel); conditions.push(`i.channel=$${params.length}`);}
-    if (q.search?.trim()) {params.push(`%${q.search.trim()}%`); conditions.push(`(i.guest_name ILIKE $${params.length} OR i.phone ILIKE $${params.length} OR i.zalo ILIKE $${params.length} OR i.email ILIKE $${params.length})`);}
+    if (q.search?.trim()) {params.push(`%${q.search.trim()}%`); conditions.push(`(i.guest_name ILIKE $${params.length} OR i.phone ILIKE $${params.length} OR i.zalo ILIKE $${params.length} OR i.wechat ILIKE $${params.length} OR i.email ILIKE $${params.length})`);}
     params.push(q.limit, q.offset);
     const query = `${inquirySelect}${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''} ORDER BY i.created_at DESC LIMIT $${params.length - 1} OFFSET $${params.length}`;
     return (await this.ctx.pool.query(query, params)).rows;

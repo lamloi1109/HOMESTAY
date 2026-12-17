@@ -29,7 +29,7 @@ npm run dev
 ```
 
 Frontend mặc định gọi `http://127.0.0.1:8000`; có thể đặt `NEXT_PUBLIC_API_URL`.
-Tài khoản demo: `owner@example.com` / `demo12345` (chỉ tạo khi chạy `--demo`).
+Tài khoản demo: `owner@example.com` (chỉ tạo khi chạy `--demo`, không chạy được khi `NODE_ENV=production`). Mật khẩu lấy từ `HOMESTAY_DEMO_PASSWORD`; không đặt thì script sinh mật khẩu ngẫu nhiên và in ra một lần.
 `npm run db:seed` chỉ thêm reference data còn thiếu. Startup không chạy seed hoặc sửa dữ liệu.
 
 ## Kiểm tra
@@ -91,6 +91,26 @@ Làm theo đúng thứ tự, trong cùng một lần release:
    nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
    trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
    hỏng request của khách.
+### Checklist deploy: bảo mật
+
+1. **Đăng ký công khai đã tắt.** `POST /api/v1/auth/register` trả 403 trừ khi đặt
+   `HOMESTAY_ALLOW_REGISTRATION=true`. Cần thêm nhân viên: bật biến này, để người đó tự đăng ký,
+   tắt lại, rồi owner thêm họ vào org (`POST /api/v1/orgs/:org_id/members`).
+2. **Chỉ org công khai lên site.** Danh sách căn, chi tiết căn, dịch vụ, báo giá, giữ phòng và
+   form hỏi giá chỉ nhận căn `active` của org `HOMESTAY_PUBLIC_ORG_SLUG` (mặc định `gaoji-house`).
+   Căn mới tạo là `draft`; bật `active` trong trang quản trị khi sẵn sàng.
+3. **Tạo org mới và cấp role `admin` cần quyền `system:admin`.** Owner không tự tạo org hay tự
+   nâng mình lên admin được nữa.
+4. **Rate limit theo IP** cho đăng nhập (10 lần/15 phút mỗi IP và mỗi email), đăng ký, form hỏi
+   giá (5 lần/10 phút) và giữ phòng (10 lần/10 phút). Với `NODE_ENV=production`, backend mặc định
+   tin một tầng proxy (`HOMESTAY_TRUST_PROXY=1`, đúng với Railway) để thấy IP thật của khách;
+   nếu không, mọi khách bị tính chung IP của proxy. Nếu API nằm sau proxy Cloudflare (đám mây cam),
+   đặt `HOMESTAY_CLIENT_IP_HEADER=cf-connecting-ip`; không đặt biến này khi khách gọi thẳng API,
+   vì ai cũng tự điền header đó được. Giới hạn lưu trong RAM của một tiến trình.
+5. **Seed demo không chạy với `NODE_ENV=production`** và không còn mật khẩu viết trong code.
+   Nếu production từng chạy `--demo`, đổi mật khẩu `owner@gaojihouse.vn` và `owner@example.com`
+   (hoặc vô hiệu hóa tài khoản demo) vì mật khẩu cũ vẫn nằm trong lịch sử git.
+
 `backend/Procfile`, `railpack.json` và `Dockerfile` dùng Node; không cần Python
 trong runtime. Với Railpack, root là `backend`, build command `npm run build`,
 start command `npm start`. Với Docker, build bằng `docker build -t homestay-api backend`.

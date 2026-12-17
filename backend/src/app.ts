@@ -11,15 +11,43 @@ import { registerCrm } from './modules/crm.js';
 import { registerPricing } from './modules/pricing.js';
 import { LocalDiskStorage, R2Storage, type StorageService } from './modules/storage.js';
 import { notifierFromConfig } from './notifier.js';
+import { clientIp, LIMITS, RateLimiter } from './rate-limit.js';
+import { emailAddress } from './email.js';
 
 export function createApp(input: AppContext & { storage?: StorageService }) {
   // Tests inject a recording notifier; otherwise Telegram when configured.
   const ctx: AppContext & { storage?: StorageService } = { ...input, notifier: input.notifier ?? notifierFromConfig(input.config) };
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', ctx.config.trustProxy);
+  // The API only returns JSON and images: nothing here should render as a page or inside a frame.
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    next();
+  });
   app.use(cors({ origin: ctx.config.corsOrigins, credentials: true }));
-  app.use(express.json());
+  app.use(express.json({ limit: '100kb' }));
   const c = ctx.config;
+  // Public write routes are rate limited per client IP (and per account for login).
+  const limiter = new RateLimiter();
+  const ip = (req: express.Request) => clientIp(c, req);
+  const bodyEmail = (req: express.Request) => {
+    const email: unknown = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>).email : undefined;
+    // Key on the address login will look up, so "any label <owner@x>" shares owner@x's bucket.
+    const parsed = emailAddress.safeParse(email);
+    return parsed.success ? parsed.data.toLowerCase() : typeof email === 'string' ? email.trim().toLowerCase() : undefined;
+  };
+  if (c.rateLimitEnabled) {
+    app.post('/api/v1/auth/login', limiter.middleware(c, LIMITS.login, req => [ip(req)]));
+    app.post('/api/v1/auth/login', limiter.middleware(c, LIMITS.loginAccount, req => [bodyEmail(req)]));
+    app.post('/api/v1/auth/register', limiter.middleware(c, LIMITS.register));
+    app.post('/api/v1/inquiries', limiter.middleware(c, LIMITS.inquiry));
+    app.post('/api/v1/bookings', limiter.middleware(c, LIMITS.booking));
+  }
   const storage = ctx.storage ?? (c.storageBackend === 'local' ? new LocalDiskStorage(c.uploadDir) : new R2Storage({
     endpointUrl: c.r2EndpointUrl!, accessKeyId: c.r2AccessKeyId!, secretAccessKey: c.r2SecretAccessKey!,
     bucketName: c.r2BucketName!, publicUrl: c.r2PublicUrl!, keyPrefix: c.r2KeyPrefix,

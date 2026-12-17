@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { type AppContext, asyncRoute, HttpError, requireAnyOrg, requirePermission, requireUser, validate, type User } from '../core.js';
@@ -10,7 +11,9 @@ const stage = z.enum(['new', 'talking', 'hold', 'won', 'lost']);
 const residence = z.enum(['registered', 'pending', 'expired']);
 const document = z.enum(['complete', 'missing']);
 const queryInt = z.union([z.string().regex(/^[+-]?\d+$/).transform(Number), z.number().int()]).pipe(z.number().int());
-const inquiryCreate = z.object({guest_name: z.string().min(1).max(255), phone: z.string().min(8).max(32), zalo: optionalText, email: optionalText, property_id: uuid.nullable().optional(), unit_code: optionalText, checkin_date: dateOnly.nullable().optional(), rental_term: optionalText, guest_count: z.number().int().min(1).max(20).default(2), note: optionalText, channel: channel.default('web_form')});
+const inquiryCreate = z.object({guest_name: z.string().min(1).max(255), phone: z.string().min(8).max(32), zalo: optionalText, email: optionalText, property_id: uuid.nullable().optional(), unit_code: optionalText, checkin_date: dateOnly.nullable().optional(), rental_term: optionalText, guest_count: z.number().int().min(1).max(20).default(2), note: optionalText, channel: channel.default('web_form'),
+  // Honeypot: the form hides this field from people; anything in it means a bot filled the form.
+  website: z.string().max(500).optional()});
 const inquiryUpdate = z.object({stage: stage.nullable().optional(), note: optionalText, assigned_to_user_id: uuid.nullable().optional(), rental_term: optionalText, checkin_date: dateOnly.nullable().optional()});
 const inquiryQuery = z.object({stage: stage.optional(), channel: channel.optional(), search: z.string().optional(), limit: queryInt.pipe(z.number().min(1).max(100)).default(50), offset: queryInt.pipe(z.number().min(0)).default(0)});
 const serviceCreate = z.object({name: z.string().min(1).max(255), category: z.string().min(1).max(120), price: money.refine(s => Number(s) >= 0), price_unit: z.string().max(64).default('lần'), description: optionalText, icon: optionalText, is_active: z.boolean().default(true), sort_order: z.number().int().default(0)});
@@ -23,8 +26,11 @@ const utcToday = "(now() AT TIME ZONE 'UTC')::date";
 const leaseSelect = `SELECT l.*,p.unit_code,p.name AS property_name,(l.end_date-${utcToday})::integer AS days_remaining FROM leases l LEFT JOIN properties p ON p.id=l.property_id`;
 const serviceFields = 'id,org_id,name,category,price,price_unit,description,icon,is_active,sort_order,created_at,updated_at';
 
+const SUCCESS_MESSAGE = 'Yêu cầu của bạn đã được tiếp nhận thành công. Gao Ji House sẽ liên hệ phản hồi qua Zalo / Số điện thoại trong vòng 2 giờ.';
+
 async function defaultOrg(ctx: AppContext, status: number, message: string): Promise<string> {
-  const org = (await ctx.pool.query("SELECT id FROM organizations ORDER BY (slug='gaoji-house') DESC LIMIT 1")).rows[0];
+  // Only the public organization; never fall back to whichever organization happens to exist.
+  const org = (await ctx.pool.query('SELECT id FROM organizations WHERE slug=$1', [ctx.config.publicOrgSlug])).rows[0];
   if (!org) throw new HttpError(status, message);
   return org.id;
 }
@@ -42,9 +48,13 @@ async function leaseById(ctx: AppContext, id: string) {
 export class CrmService {
   constructor(private readonly ctx: AppContext, private readonly storage: StorageService) {}
   async createInquiry(data: z.infer<typeof inquiryCreate>) {
+    // A bot gets the same answer as a guest, so it has no reason to retry; nothing is stored or sent.
+    if (data.website?.trim()) return {success: true, message: SUCCESS_MESSAGE, inquiry_id: randomUUID()};
+    // Inquiries attach only to units the public site shows.
+    const publicUnit = `status='active' AND org_id=(SELECT id FROM organizations WHERE slug=$2)`;
     let prop;
-    if (data.property_id) prop = (await this.ctx.pool.query('SELECT id,org_id FROM properties WHERE id=$1', [data.property_id])).rows[0];
-    else if (data.unit_code) prop = (await this.ctx.pool.query('SELECT id,org_id FROM properties WHERE unit_code=$1', [data.unit_code])).rows[0];
+    if (data.property_id) prop = (await this.ctx.pool.query(`SELECT id,org_id FROM properties WHERE id=$1 AND ${publicUnit}`, [data.property_id, this.ctx.config.publicOrgSlug])).rows[0];
+    else if (data.unit_code) prop = (await this.ctx.pool.query(`SELECT id,org_id FROM properties WHERE unit_code=$1 AND ${publicUnit}`, [data.unit_code, this.ctx.config.publicOrgSlug])).rows[0];
     const orgId = prop?.org_id ?? await defaultOrg(this.ctx, 500, 'Chưa cấu hình tổ chức Gaoji House trong hệ thống.');
     const row = await insertRow(this.ctx.pool, 'inquiries', {org_id: orgId, property_id: prop?.id ?? null, guest_name: data.guest_name.trim(), phone: data.phone.trim(), zalo: data.zalo ? data.zalo.trim() : data.phone.trim(), email: data.email ? data.email.trim() : null, checkin_date: data.checkin_date ?? null, rental_term: data.rental_term ?? null, guest_count: data.guest_count, note: data.note ?? null, channel: data.channel, stage: 'new'});
     publish(this.ctx.notifier, async () => {
@@ -52,7 +62,7 @@ export class CrmService {
       return {type: 'inquiry_created', guest_name: inquiry.guest_name, phone: inquiry.phone, zalo: inquiry.zalo,
         unit_code: inquiry.unit_code, property_name: inquiry.property_name, checkin_date: inquiry.checkin_date, channel: inquiry.channel};
     });
-    return {success: true, message: 'Yêu cầu của bạn đã được tiếp nhận thành công. Gao Ji House sẽ liên hệ phản hồi qua Zalo / Số điện thoại trong vòng 2 giờ.', inquiry_id: row.id};
+    return {success: true, message: SUCCESS_MESSAGE, inquiry_id: row.id};
   }
   async listInquiries(user: User, q: z.infer<typeof inquiryQuery>) {
     const params: unknown[] = [await requireAnyOrg(this.ctx, user, 'booking:read')]; const conditions: string[] = ['i.org_id=ANY($1::uuid[])'];
@@ -90,7 +100,10 @@ export class CrmService {
     return updateRow(this.ctx.pool, 'properties', id, body, propertyFields);
   }
   async listPublicServices(category?: string) {
-    return (await this.ctx.pool.query(`SELECT ${serviceFields} FROM tour_services WHERE is_active=true${category ? ' AND category=$1' : ''} ORDER BY sort_order ASC,created_at ASC`, category ? [category] : [])).rows;
+    const params: unknown[] = [this.ctx.config.publicOrgSlug];
+    if (category) params.push(category);
+    return (await this.ctx.pool.query(`SELECT ${serviceFields} FROM tour_services WHERE is_active=true
+      AND org_id=(SELECT id FROM organizations WHERE slug=$1)${category ? ' AND category=$2' : ''} ORDER BY sort_order ASC,created_at ASC`, params)).rows;
   }
   async listServices(user: User) {
     const orgIds = await requireAnyOrg(this.ctx, user, 'property:read');

@@ -15,7 +15,12 @@ test('catalog writes enforce organization permissions and public details retain 
     assert.equal((await request(ctx.app).post(path).auth(f.staffToken, {type:'bearer'}).send(data)).status, 403);
     const created = await request(ctx.app).post(path).auth(f.ownerToken, {type:'bearer'}).send(data);
     assert.equal(created.status, 201, created.text);
-    assert.equal(created.body.status, 'active');
+    // New units start as drafts and stay off the public site until staff publish them.
+    assert.equal(created.body.status, 'draft');
+    assert.equal((await request(ctx.app).get(`/api/v1/properties/${created.body.id}`)).status, 404);
+    assert.equal((await request(ctx.app).get('/api/v1/properties')).body.some((p: {id: string}) => p.id === created.body.id), false);
+    const published = await request(ctx.app).patch(`/api/v1/admin/units/${created.body.id}`).auth(f.ownerToken, {type:'bearer'}).send({status: 'active'});
+    assert.equal(published.status, 200, published.text);
     assert.equal(created.body.price_monthly, null);
     const rt = await request(ctx.app).post(`/api/v1/properties/${created.body.id}/room-types`).auth(f.ownerToken, {type:'bearer'}).send({name:'Suite', base_price:'700000'});
     assert.equal(rt.status, 201, rt.text);
@@ -164,7 +169,7 @@ test('administrative units, tour services and lease workflows preserve money and
 });
 
 test('administrative errors keep their contracts and accounts without membership get 403', async () => {
-  const ctx = await setupTest();
+  const ctx = await setupTest({ env: { HOMESTAY_ALLOW_REGISTRATION: 'true' } });
   try {
     const f = await seedFixture(ctx.pool);
     const registered = await request(ctx.app).post('/api/v1/auth/register').send({email:'outsider@example.com',password:'testpass123',full_name:'Outsider'});

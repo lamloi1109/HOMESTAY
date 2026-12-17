@@ -84,20 +84,26 @@ export async function quoteNights(db: Pool | PoolClient, roomTypeId: string, che
 const sumPrices = (nights: NightPrice[]) => nights.reduce((sum, night) => sum + BigInt(night.price), 0n).toString();
 
 /** What a stay costs before any room is held; the same numbers createBooking will charge. */
-export async function quoteStay(pool: Pool, roomTypeId: string, checkIn: string, checkOut: string, options: StayLimits) {
+/** A unit is bookable from the public site only when it is active and belongs to the public organization. */
+const publicPropertyWhere = (alias: string, slugParam: string) =>
+  `${alias}.status='active' AND ${alias}.org_id=(SELECT id FROM organizations WHERE slug=${slugParam})`;
+
+export async function quoteStay(pool: Pool, roomTypeId: string, checkIn: string, checkOut: string, options: StayLimits & { publicOrgSlug: string }) {
   assertBookableStay(checkIn, checkOut, options);
-  if (!(await pool.query('SELECT id FROM room_types WHERE id=$1', [roomTypeId])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
+  if (!(await pool.query(`SELECT rt.id FROM room_types rt JOIN properties p ON p.id=rt.property_id
+    WHERE rt.id=$1 AND ${publicPropertyWhere('p', '$2')}`, [roomTypeId, options.publicOrgSlug])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
   const nights = await quoteNights(pool, roomTypeId, checkIn, checkOut);
   return { room_type_id: roomTypeId, check_in: checkIn, check_out: checkOut, nights, total_amount: sumPrices(nights), currency: 'VND' };
 }
 
-export async function createBooking(pool: Pool, input: BookingInput, userId: string | null, options: { bookingHoldMinutes: number } & StayLimits): Promise<BookingRecord> {
+export async function createBooking(pool: Pool, input: BookingInput, userId: string | null, options: { bookingHoldMinutes: number; publicOrgSlug: string } & StayLimits): Promise<BookingRecord> {
   assertBookableStay(input.check_in, input.check_out, options);
   try {
     return await transaction(pool, async db => {
       // All pricing, overlap checks and writes use this connection while the room row is locked.
       const roomResult = await db.query<{ id: string; status: string; room_type_id: string; capacity: number }>(`SELECT r.id,r.status,r.room_type_id,
-        rt.capacity_adults+rt.capacity_children AS capacity FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.id=$1 FOR UPDATE OF r`, [input.room_id]);
+        rt.capacity_adults+rt.capacity_children AS capacity FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id
+        JOIN properties p ON p.id=rt.property_id WHERE r.id=$1 AND ${publicPropertyWhere('p', '$2')} FOR UPDATE OF r`, [input.room_id, options.publicOrgSlug]);
       const room = roomResult.rows[0];
       if (!room) throw new HttpError(422, 'phòng không tồn tại');
       if (room.status !== 'active') throw new HttpError(422, 'phòng đang bảo trì');

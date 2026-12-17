@@ -32,6 +32,8 @@ export function InquiryModal({
   const [rentalTerm, setRentalTerm] = useState("Theo Đêm");
   const [guestCount, setGuestCount] = useState(2);
   const [note, setNote] = useState("");
+  // Honeypot: hidden from people, bots that fill every field get a fake success from the API.
+  const [website, setWebsite] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -79,9 +81,13 @@ export function InquiryModal({
           guest_count: Number(guestCount),
           note: note.trim() || null,
           channel: "web_form",
+          website,
         }),
       });
 
+      if (res.status === 429) {
+        throw new Error("Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút hoặc nhắn Zalo/Hotline.");
+      }
       if (!res.ok) {
         throw new Error("Không thể gửi yêu cầu, vui lòng thử lại qua Zalo/Hotline.");
       }
@@ -158,6 +164,19 @@ export function InquiryModal({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="pt-5 grid gap-4">
+            <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+              <label>
+                Website
+                <input
+                  type="text"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                />
+              </label>
+            </div>
             {errorMsg && (
               <div className="p-3 bg-red-50 border border-red-200 text-red-700 font-sans text-sm">
                 {errorMsg}

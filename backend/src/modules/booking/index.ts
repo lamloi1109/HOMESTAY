@@ -33,6 +33,9 @@ const staffCreateSchema = z.object({
   paid: z.boolean().default(false),
   channel: z.enum(BOOKING_CHANNELS).default('phone'),
   guest_nationality: z.string().max(120).nullable().default(null),
+}).refine(body => !body.paid || body.total_amount !== null, {
+  // Money marked as received must be the amount staff typed, never a quote the server filled in.
+  message: 'nhập số tiền đã nhận', path: ['total_amount'],
 });
 const guestSchema = z.object({
   guest_nationality: z.string().max(120).nullable().optional(),

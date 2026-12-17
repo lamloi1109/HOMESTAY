@@ -24,8 +24,11 @@ export interface AdminInquiry {
   unit_code: string | null;
   property_name: string | null;
   guest_name: string;
-  phone: string;
+  phone: string | null;
   zalo: string | null;
+  wechat: string | null;
+  /** Ngôn ngữ khách dùng trên form: vi, en, cn (giản thể), tw (phồn thể). */
+  language: string | null;
   email: string | null;
   checkin_date: string | null;
   rental_term: string | null;

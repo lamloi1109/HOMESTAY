@@ -91,6 +91,13 @@ Làm theo đúng thứ tự, trong cùng một lần release:
    nhận tin, rồi đặt `HOMESTAY_TELEGRAM_BOT_TOKEN` và `HOMESTAY_TELEGRAM_CHAT_ID`. Thiếu một
    trong hai thì backend chạy bình thường, không gửi gì. Lỗi Telegram chỉ ghi log, không làm
    hỏng request của khách.
+### Checklist deploy: form hỏi phòng 4 thứ tiếng và WeChat
+
+Bản này thêm migration `004_inquiry_wechat`: cột `inquiries.wechat` và `inquiries.language`, và cho
+phép `inquiries.phone` để trống khi khách để lại WeChat (cần ít nhất một trong hai). Chạy
+`node dist/db/migrate.js` trước khi chạy code backend mới. Deploy backend trước frontend: frontend mới
+gửi được yêu cầu chỉ có WeChat, còn backend cũ bắt buộc số điện thoại nên sẽ từ chối các yêu cầu đó.
+
 ### Checklist deploy: nhân viên nhập booking và khoá ngày (PR "staff bookings")
 
 Bản này thêm migration `002_room_blocks`: bảng `room_blocks`, cột `bookings.channel` (booking cũ nhận

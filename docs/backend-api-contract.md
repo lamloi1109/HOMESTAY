@@ -119,7 +119,7 @@ cannot be confirmed (the original Python confirm implementation lacked that guar
 
 | Method/path | Authorization | Request/query | Success / meaningful errors |
 | --- | --- | --- | --- |
-| POST `/inquiries` | Public | Required `guest_name` (1–255),`phone` (8–32); optional nullable `zalo,email,property_id,unit_code,checkin_date,rental_term,note`; `guest_count` default 2 (1–20); `channel` default `web_form` | 201 `{success:true,message,inquiry_id}`; 500 if no organization exists |
+| POST `/inquiries` | Public | Required `guest_name` (1–255) and at least one of `phone` (8–32) or `wechat` (1–64), blank strings counting as missing; optional nullable `language` (`vi`,`en`,`cn`,`tw`: the language the guest used), `zalo` (defaults to the phone), `email,property_id,unit_code,checkin_date,rental_term,note`; `guest_count` default 2 (1–20); `channel` default `web_form` | 201 `{success:true,message,inquiry_id}`; 422 neither phone nor WeChat, short phone or unknown language; 500 if no organization exists |
 | GET `/services` | Public | Optional `category` exact match | 200 active TourService list ordered `sort_order,created_at` ascending |
 
 Inquiry matching prefers property_id over unit_code. Missing/unmatched property

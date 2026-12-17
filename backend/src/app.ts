@@ -9,6 +9,7 @@ import { registerBookings } from './modules/booking/index.js';
 import { registerCatalog } from './modules/catalog.js';
 import { registerCrm } from './modules/crm.js';
 import { registerPricing } from './modules/pricing.js';
+import { registerRevenue } from './modules/revenue.js';
 import { LocalDiskStorage, R2Storage, type StorageService } from './modules/storage.js';
 import { notifierFromConfig } from './notifier.js';
 import { clientIp, LIMITS, RateLimiter } from './rate-limit.js';
@@ -57,6 +58,7 @@ export function createApp(input: AppContext & { storage?: StorageService }) {
   registerCatalog(app, ctx, storage);
   registerCrm(app, ctx, storage);
   registerPricing(app, ctx);
+  registerRevenue(app, ctx);
   if (c.storageBackend === 'local') {
     mkdirSync(c.uploadDir, { recursive: true });
     app.use('/uploads', express.static(c.uploadDir));

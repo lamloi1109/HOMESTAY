@@ -86,3 +86,17 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+
+      # Thử sao lưu rồi khôi phục trên database tạm, để chắc script sao lưu hằng đêm còn chạy đúng.
+      - name: Backup and restore round trip
+        # Dùng pg_dump/pg_restore 16 cho khớp service Postgres 16: runner chỉ có sẵn bản 17, mà
+        # pg_restore 17 ghi lệnh Postgres 16 không hiểu.
+        run: |
+          if [ ! -x /usr/lib/postgresql/16/bin/pg_restore ]; then
+            sudo apt-get install -y -qq postgresql-client-16 >/dev/null \
+              || { sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null && sudo apt-get install -y -qq postgresql-client-16 >/dev/null; }
+          fi
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          scripts/backup/test-roundtrip.sh
+        env:
+          ADMIN_DATABASE_URL: postgresql://homestay:homestay@127.0.0.1:5432/postgres

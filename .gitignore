@@ -24,3 +24,6 @@ frontend/worker-configuration.d.ts
 /design/.thumbnail
 /frontend/find_comments.py
 /frontend/out.txt
+
+# Bản sao lưu database tạo bằng backend/scripts/backup/backup.sh
+backups/

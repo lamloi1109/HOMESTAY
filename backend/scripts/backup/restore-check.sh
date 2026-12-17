@@ -23,6 +23,14 @@ if (( existing > 0 )); then
   exit 1
 fi
 
+# pg_restore mới hơn server đích sẽ ghi lệnh server không hiểu (ví dụ transaction_timeout của bản 17).
+tool_major=$(pg_restore --version | grep -oE '[0-9]+' | head -1)
+target_major=$(( $(psql "$RESTORE_DATABASE_URL" -At -c "SHOW server_version_num") / 10000 ))
+if (( tool_major > target_major )); then
+  echo "pg_restore $tool_major mới hơn Postgres $target_major của database đích; dùng postgresql-client-$target_major." >&2
+  exit 1
+fi
+
 pg_restore --dbname="$RESTORE_DATABASE_URL" --no-owner --no-privileges --exit-on-error "$dump"
 
 count_sql=$(psql "$RESTORE_DATABASE_URL" -At -c "SELECT string_agg(format('SELECT %L AS t, count(*) AS n FROM public.%I', table_name, table_name), ' UNION ALL ' ORDER BY table_name)

@@ -74,8 +74,8 @@ jobs:
             echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
             exit 0
           fi
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
-          sudo apt-get install -y -qq "postgresql-client-$PG_MAJOR" >/dev/null
+          sudo apt-get install -y -qq "postgresql-client-$PG_MAJOR" >/dev/null \
+            || { sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null && sudo apt-get install -y -qq "postgresql-client-$PG_MAJOR" >/dev/null; }
           echo "/usr/lib/postgresql/$PG_MAJOR/bin" >> "$GITHUB_PATH"
 
       - name: Back up

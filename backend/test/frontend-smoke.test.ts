@@ -72,14 +72,16 @@ test('the admin calendar module lays out a real calendar response and offers the
     assert.equal(rows['Điện thoại'], '0911222333');
     assert.equal(rows['Tổng tiền'], '1.000.000 đ');
     assert.ok(rows['Giữ chỗ đến']);
-    assert.deepEqual(panel.actions.map((a: { action: string }) => a.action), ['confirm', 'mark-paid', 'cancel']);
+    assert.equal(rows['Thanh toán'], 'Chưa nhận tiền');
+    assert.deepEqual(panel.actions.map((a: { action: string }) => a.action), ['mark-paid', 'cancel']);
 
     // Running the panel's action with the booking's version moves it on; check-in then waits for the arrival date.
     const paid = await fetch(`${base}/api/v1/bookings/${bar.booking.id}/mark-paid`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: bar.booking.version }) });
     assert.equal(paid.status, 200);
     data = await load();
     panel = calendar.bookingPanel(data.bookings[0], data.rooms[0], today);
-    assert.deepEqual(panel.actions.map((a: { action: string; disabledReason?: string }) => [a.action, Boolean(a.disabledReason)]), [['check-in', true], ['cancel', false]]);
+    // Paid now, so it can no longer be cancelled from the panel.
+    assert.deepEqual(panel.actions.map((a: { action: string; disabledReason?: string }) => [a.action, Boolean(a.disabledReason)]), [['check-in', true]]);
   } finally {
     await new Promise<void>((resolve,reject) => { server.close(error => error ? reject(error) : resolve()); });
     await ctx.close();

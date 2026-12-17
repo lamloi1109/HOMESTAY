@@ -1,7 +1,7 @@
 ﻿import type { Express } from 'express';
 import { z } from 'zod';
 import { asyncRoute, dateOnly as date, optionalUser, requirePermission, requireUser, uuid, validate, type AppContext } from '../../core.js';
-import { availableRooms, bookingCalendar, bookingResponse, createBooking, expireBookings, getBooking, getBookingByCode, listBookings, loadBookingNotice, markBookingPaid, quoteStay, transitionBooking, unavailableNights } from './service.js';
+import { availableRooms, BOOKING_CHANNELS, bookingCalendar, bookingResponse, createBooking, createRoomBlock, createStaffBooking, deleteRoomBlock, expireBookings, getBooking, getBookingByCode, getRoomBlock, listBookings, loadBookingNotice, markBookingPaid, quoteStay, transitionBooking, unavailableNights } from './service.js';
 import { publish, type NotificationEvent } from '../../notifier.js';
 import { timingSafeEqual } from 'node:crypto';
 import { HttpError } from '../../core.js';
@@ -18,6 +18,26 @@ const createSchema = z.object({
   note: z.string().max(1000).nullable().default(null),
 });
 const transitionSchema = z.object({ version: z.number().int().min(0) });
+// Staff type in what the guest told them in chat: email and phone are optional, the price may be the agreed one.
+const staffCreateSchema = z.object({
+  room_id: uuid,
+  check_in: date,
+  check_out: date,
+  guest_name: z.string().trim().min(1).max(255),
+  guest_email: z.union([emailAddress, z.literal('')]).default(''),
+  guest_phone: z.string().max(32).nullable().default(null),
+  num_guests: z.number().int().min(1).max(40).default(1),
+  note: z.string().max(1000).nullable().default(null),
+  total_amount: z.number().int().min(0).max(999_999_999_999).nullable().default(null).transform(value => value === null ? null : String(value)),
+  paid: z.boolean().default(false),
+  channel: z.enum(BOOKING_CHANNELS).default('phone'),
+});
+const blockSchema = z.object({
+  room_id: uuid,
+  start_date: date,
+  end_date: date,
+  reason: z.string().max(500).nullable().default(null),
+});
 const bookingStatus = z.enum(['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'expired']);
 
 export function registerBookings(app: Express, ctx: AppContext): void {
@@ -62,6 +82,27 @@ export function registerBookings(app: Express, ctx: AppContext): void {
     const updated = await markBookingPaid(ctx.pool, id, body.version);
     announce('booking_paid', id);
     res.json(bookingResponse(updated));
+  }));
+  // Bookings agreed in chat or by phone, entered by staff. No Telegram alert: staff wrote it themselves.
+  app.post('/api/v1/orgs/:org_id/bookings', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const orgId = validate(uuid, req.params.org_id);
+    await requirePermission(ctx, user, orgId, 'booking:write');
+    const booking = await createStaffBooking(ctx.pool, orgId, validate(staffCreateSchema, req.body), ctx.config);
+    res.status(201).json(bookingResponse(booking));
+  }));
+  app.post('/api/v1/orgs/:org_id/room-blocks', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const orgId = validate(uuid, req.params.org_id);
+    await requirePermission(ctx, user, orgId, 'booking:write');
+    res.status(201).json(await createRoomBlock(ctx.pool, orgId, user.id, validate(blockSchema, req.body)));
+  }));
+  app.delete('/api/v1/room-blocks/:block_id', asyncRoute(async (req, res) => {
+    const user = await requireUser(ctx, req);
+    const block = await getRoomBlock(ctx.pool, validate(uuid, req.params.block_id));
+    await requirePermission(ctx, user, block.org_id, 'booking:write');
+    await deleteRoomBlock(ctx.pool, block.id);
+    res.status(204).end();
   }));
   app.get('/api/v1/orgs/:org_id/bookings', asyncRoute(async (req, res) => {
     const user = await requireUser(ctx, req);

@@ -1,4 +1,4 @@
-import type { BookingAction, CalendarBooking, CalendarData } from "./calendar";
+import type { BookingAction, CalendarBlock, CalendarBooking, CalendarData, RoomBlockPayload, StaffBookingPayload } from "./calendar";
 import type { PricedRoomType, PriceRule, PriceRulePayload } from "./pricing";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
@@ -185,12 +185,22 @@ export const createAdminLease = (data: LeasePayload) =>
 export const updateAdminLease = (id: string, data: Partial<Omit<LeasePayload, "property_id">>) =>
   request<AdminLease>(`/api/v1/admin/leases/${id}`, { method: "PATCH", body: JSON.stringify(data) });
 
-export type { BookingAction, CalendarBooking, CalendarData, CalendarRoom } from "./calendar";
+export type { BookingAction, CalendarBlock, CalendarBooking, CalendarData, CalendarLease, CalendarRoom } from "./calendar";
 
 export const getBookingCalendar = (orgId: string, from: string, to: string) =>
   request<CalendarData>(`/api/v1/orgs/${orgId}/calendar?${new URLSearchParams({ from, to }).toString()}`);
 
-/** Chạy một bước của booking (confirm, mark-paid, cancel, check-in, check-out) với version hiện tại. */
+/** Nhân viên nhập booking (khách gọi điện, Zalo, đặt qua sàn): xác nhận ngay, không gửi Telegram. */
+export const createStaffBooking = (orgId: string, data: StaffBookingPayload) =>
+  request<CalendarBooking>(`/api/v1/orgs/${orgId}/bookings`, { method: "POST", body: JSON.stringify(data) });
+
+/** Khoá phòng các đêm [start_date, end_date) (sửa chữa, chủ ở, giữ cho người quen…). */
+export const createRoomBlock = (orgId: string, data: RoomBlockPayload) =>
+  request<CalendarBlock>(`/api/v1/orgs/${orgId}/room-blocks`, { method: "POST", body: JSON.stringify(data) });
+
+export const deleteRoomBlock = (blockId: string) => request<void>(`/api/v1/room-blocks/${blockId}`, { method: "DELETE" });
+
+/** Chạy một bước của booking (mark-paid, cancel, check-in, check-out) với version hiện tại. */
 export const runBookingAction = (bookingId: string, action: BookingAction, version: number) =>
   request<CalendarBooking>(`/api/v1/bookings/${bookingId}/${action}`, { method: "POST", body: JSON.stringify({ version }) });
 

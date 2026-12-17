@@ -5,7 +5,11 @@
  */
 
 export type CalendarStatus = "pending" | "confirmed" | "checked_in";
-export type BookingAction = "confirm" | "mark-paid" | "cancel" | "check-in" | "check-out";
+/**
+ * Thao tác nhân viên bấm trên booking. Không còn "Xác nhận" riêng: chỉ "Đã nhận tiền" ghi tiền
+ * vào sổ, và nó cũng chuyển booking đang giữ chỗ sang đã xác nhận.
+ */
+export type BookingAction = "mark-paid" | "cancel" | "check-in" | "check-out";
 
 export interface CalendarRoom {
   id: string;
@@ -34,6 +38,59 @@ export interface CalendarBooking {
   currency: string;
   /** Yêu cầu đặc biệt khách ghi khi giữ phòng. */
   note: string | null;
+  /** Thanh toán của booking: null là chưa có; chỉ "success" là đã nhận tiền. */
+  payment_status: PaymentStatus | null;
+  /** Khách đặt qua đâu. */
+  channel: BookingChannel;
+}
+
+export type PaymentStatus = "pending" | "success" | "failed" | "refunded";
+export type BookingChannel = "web" | "phone" | "zalo" | "wechat" | "booking" | "agoda" | "airbnb" | "walk_in" | "other";
+
+export const CHANNEL_LABELS: Record<BookingChannel, string> = {
+  web: "Web",
+  phone: "Điện thoại",
+  zalo: "Zalo",
+  wechat: "WeChat",
+  booking: "Booking.com",
+  agoda: "Agoda",
+  airbnb: "Airbnb",
+  walk_in: "Khách vãng lai",
+  other: "Khác",
+};
+/** Nguồn nhân viên chọn khi nhập tay (web là khách tự đặt trên trang). */
+export const STAFF_CHANNELS: BookingChannel[] = ["phone", "zalo", "wechat", "booking", "agoda", "airbnb", "walk_in", "other"];
+
+const PAYMENT_LABELS: Record<PaymentStatus, string> = {
+  success: "Đã nhận tiền",
+  pending: "Đang chờ cổng thanh toán",
+  failed: "Chưa nhận tiền (thanh toán online lỗi)",
+  refunded: "Đã hoàn tiền",
+};
+
+/** Chỉ ghi nhận tiền tay khi booking chưa có thanh toán, hoặc lần thanh toán online trước đã lỗi. */
+export const canRecordPayment = (status: PaymentStatus | null) => status === null || status === "failed";
+
+/** Hợp đồng thuê tháng: khoá mọi phòng của căn từ start_date tới hết ngày end_date. */
+export interface CalendarLease {
+  id: string;
+  property_id: string;
+  guest_name: string;
+  nationality: string;
+  phone: string | null;
+  start_date: string;
+  end_date: string;
+  monthly_rent: string;
+  residence_status: string;
+}
+
+/** Ngày khoá phòng: khoá các đêm [start_date, end_date), mở lại từ end_date. */
+export interface CalendarBlock {
+  id: string;
+  room_id: string;
+  start_date: string;
+  end_date: string;
+  reason: string | null;
 }
 
 export interface CalendarData {
@@ -42,9 +99,15 @@ export interface CalendarData {
   to: string;
   rooms: CalendarRoom[];
   bookings: CalendarBooking[];
+  leases: CalendarLease[];
+  blocks: CalendarBlock[];
 }
 
 export const CALENDAR_NIGHTS = 14;
+
+/** Tài khoản được nhập/sửa booking trong org (nhân viên, chủ nhà, quản trị hệ thống). */
+export const canWriteBookings = (org: { permissions?: string[] }) =>
+  (org.permissions ?? []).some((code) => code === "booking:write" || code === "system:admin");
 
 /**
  * Org mà bảng điều hành làm việc: org đầu tiên mà role được xem booking
@@ -98,20 +161,36 @@ export function groupRooms(rooms: CalendarRoom[]) {
  * Thanh booking trên một hàng phòng phủ các đêm [check_in, check_out), cắt theo cửa sổ đang xem.
  * `column` tính từ 1 cho CSS grid; `continuesBefore/After` cho biết thanh bị cắt ở mép.
  */
+function span(from: string, toExclusive: string, start: string, nights: number) {
+  const first = Math.max(0, daysBetween(start, from));
+  const last = Math.min(nights, daysBetween(start, toExclusive));
+  return {
+    column: first + 1,
+    span: last - first,
+    continuesBefore: from < start,
+    continuesAfter: toExclusive > addDays(start, nights),
+  };
+}
+
 export function bookingBars(bookings: CalendarBooking[], roomId: string, start: string, nights = CALENDAR_NIGHTS) {
   return bookings
     .filter((booking) => booking.room_id === roomId)
-    .map((booking) => {
-      const first = Math.max(0, daysBetween(start, booking.check_in));
-      const last = Math.min(nights, daysBetween(start, booking.check_out));
-      return {
-        booking,
-        column: first + 1,
-        span: last - first,
-        continuesBefore: booking.check_in < start,
-        continuesAfter: booking.check_out > addDays(start, nights),
-      };
-    })
+    .map((booking) => ({ booking, ...span(booking.check_in, booking.check_out, start, nights) }))
+    .filter((bar) => bar.span > 0);
+}
+
+/** Hợp đồng tháng phủ mọi phòng của căn, gồm cả đêm của ngày end_date. */
+export function leaseBars(leases: CalendarLease[], room: CalendarRoom, start: string, nights = CALENDAR_NIGHTS) {
+  return leases
+    .filter((lease) => lease.property_id === room.property.id)
+    .map((lease) => ({ lease, ...span(lease.start_date, addDays(lease.end_date, 1), start, nights) }))
+    .filter((bar) => bar.span > 0);
+}
+
+export function blockBars(blocks: CalendarBlock[], roomId: string, start: string, nights = CALENDAR_NIGHTS) {
+  return blocks
+    .filter((block) => block.room_id === roomId)
+    .map((block) => ({ block, ...span(block.start_date, block.end_date, start, nights) }))
     .filter((bar) => bar.span > 0);
 }
 
@@ -125,7 +204,6 @@ export const STATUS_LABELS: Record<string, string> = {
 };
 
 export const ACTION_LABELS: Record<BookingAction, string> = {
-  confirm: "Xác nhận",
   "mark-paid": "Đã nhận tiền",
   cancel: "Hủy booking",
   "check-in": "Nhận phòng",
@@ -139,25 +217,34 @@ export interface PanelAction {
   disabledReason?: string;
 }
 
-/** Thao tác hợp lệ theo trạng thái; nhận phòng chỉ từ ngày check-in (giờ Việt Nam). */
-export function bookingActions(booking: Pick<CalendarBooking, "status" | "check_in">, today: string): PanelAction[] {
+/**
+ * Thao tác hợp lệ theo trạng thái; nhận phòng chỉ từ ngày check-in (giờ Việt Nam).
+ * "Đã nhận tiền" hiện cho tới khi booking có thanh toán, kể cả khi khách đã ở hoặc đã trả phòng.
+ */
+export function bookingActions(booking: Pick<CalendarBooking, "status" | "check_in" | "payment_status">, today: string): PanelAction[] {
   const make = (action: BookingAction, disabledReason?: string): PanelAction => ({ action, label: ACTION_LABELS[action], disabledReason });
+  const paid = canRecordPayment(booking.payment_status) ? [make("mark-paid")] : [];
+  // Tiền đã ghi thì không hủy ở đây (chưa có hoàn tiền), nên nút hủy chỉ hiện khi chưa nhận tiền.
+  const cancel = booking.payment_status === "success" ? [] : [make("cancel")];
   switch (booking.status) {
     case "pending":
-      return [make("confirm"), make("mark-paid"), make("cancel")];
+      return [...paid, ...cancel];
     case "confirmed":
       return [
         make("check-in", today < booking.check_in ? `Nhận phòng từ ${formatDay(booking.check_in)}` : undefined),
-        make("cancel"),
+        ...paid,
+        ...cancel,
       ];
     case "checked_in":
-      return [make("check-out")];
+      return [make("check-out"), ...paid];
+    case "checked_out":
+      return paid;
     default:
       return [];
   }
 }
 
-function money(amount: string, currency: string) {
+export function formatMoney(amount: string, currency = "VND") {
   return `${new Intl.NumberFormat("vi-VN").format(Number(amount))} ${currency === "VND" ? "đ" : currency}`;
 }
 
@@ -179,11 +266,142 @@ export function bookingPanel(booking: CalendarBooking, room: CalendarRoom | unde
     { label: "Phòng", value: room ? `${room.code} · ${room.property.name}` : "—" },
     { label: "Ngày ở", value: `${formatDay(booking.check_in)} → ${formatDay(booking.check_out)} (${nights} đêm)` },
     { label: "Số khách", value: String(booking.num_guests) },
-    { label: "Tổng tiền", value: money(booking.total_amount, booking.currency) },
+    { label: "Tổng tiền", value: formatMoney(booking.total_amount, booking.currency) },
+    { label: "Thanh toán", value: booking.payment_status ? PAYMENT_LABELS[booking.payment_status] : "Chưa nhận tiền" },
+    { label: "Nguồn", value: CHANNEL_LABELS[booking.channel] ?? booking.channel },
   ];
   if (booking.note) rows.push({ label: "Yêu cầu của khách", value: booking.note });
   if (booking.status === "pending" && booking.expires_at) {
     rows.push({ label: "Giữ chỗ đến", value: clock(booking.expires_at) });
   }
   return { title: booking.code, rows, actions: bookingActions(booking, today) };
+}
+
+const RESIDENCE_LABELS: Record<string, string> = {
+  registered: "Đã đăng ký",
+  pending: "Chưa đăng ký",
+  expired: "Hết hạn",
+};
+
+/** Bảng thông tin hợp đồng tháng trên lịch (chỉ xem; sửa ở mục Hợp đồng & Khách). */
+export function leasePanel(lease: CalendarLease, propertyName: string | undefined) {
+  return {
+    title: lease.guest_name,
+    rows: [
+      { label: "Căn", value: propertyName ?? "—" },
+      { label: "Quốc tịch", value: lease.nationality },
+      { label: "Điện thoại", value: lease.phone || "—" },
+      { label: "Thời hạn", value: `${formatDay(lease.start_date)} → hết ngày ${formatDay(lease.end_date)}` },
+      { label: "Tiền thuê/tháng", value: formatMoney(lease.monthly_rent) },
+      { label: "Tạm trú", value: RESIDENCE_LABELS[lease.residence_status] ?? lease.residence_status },
+    ],
+  };
+}
+
+export function blockPanel(block: CalendarBlock, room: CalendarRoom | undefined) {
+  return {
+    title: room ? `Khoá ${room.code}` : "Ngày khoá",
+    rows: [
+      { label: "Phòng", value: room ? `${room.code} · ${room.property.name}` : "—" },
+      { label: "Khoá từ đêm", value: formatDay(block.start_date) },
+      { label: "Mở lại từ", value: formatDay(block.end_date) },
+      { label: "Lý do", value: block.reason || "—" },
+    ],
+  };
+}
+
+export interface StaffBookingForm {
+  room_id: string;
+  check_in: string;
+  check_out: string;
+  guest_name: string;
+  guest_phone: string;
+  guest_email: string;
+  num_guests: string;
+  total_amount: string;
+  note: string;
+  paid: boolean;
+  channel: BookingChannel;
+}
+
+export interface StaffBookingPayload {
+  room_id: string;
+  check_in: string;
+  check_out: string;
+  guest_name: string;
+  guest_phone: string | null;
+  guest_email: string;
+  num_guests: number;
+  total_amount: number | null;
+  note: string | null;
+  paid: boolean;
+  channel: BookingChannel;
+}
+
+export interface RoomBlockForm {
+  room_id: string;
+  start_date: string;
+  end_date: string;
+  reason: string;
+}
+
+export interface RoomBlockPayload {
+  room_id: string;
+  start_date: string;
+  end_date: string;
+  reason: string | null;
+}
+
+type Checked<T> = { payload: T; error?: undefined } | { payload?: undefined; error: string };
+
+/** "1.800.000", "1,800,000 đ" hay "1800000" đều thành 1800000; để trống là theo bảng giá (null). */
+export function parseAmount(text: string): number | null | undefined {
+  const cleaned = text.trim().replace(/\s*(đ|vnd|vnđ)$/i, "").replace(/[\s.,]/g, "");
+  if (!cleaned) return null;
+  return /^\d{1,12}$/.test(cleaned) ? Number(cleaned) : undefined;
+}
+
+export function emptyBookingForm(today: string, roomId = ""): StaffBookingForm {
+  return { room_id: roomId, check_in: today, check_out: addDays(today, 1), guest_name: "", guest_phone: "", guest_email: "", num_guests: "1", total_amount: "", note: "", paid: false, channel: "phone" };
+}
+
+export function emptyBlockForm(today: string, roomId = ""): RoomBlockForm {
+  return { room_id: roomId, start_date: today, end_date: addDays(today, 1), reason: "" };
+}
+
+/** Kiểm tra form nhập booking trước khi gửi; lỗi trả về bằng câu nhân viên đọc được. */
+export function staffBookingPayload(form: StaffBookingForm): Checked<StaffBookingPayload> {
+  if (!form.room_id) return { error: "Chọn phòng." };
+  if (!form.check_in || !form.check_out) return { error: "Chọn ngày nhận và trả phòng." };
+  if (form.check_out <= form.check_in) return { error: "Ngày trả phòng phải sau ngày nhận phòng." };
+  const guestName = form.guest_name.trim();
+  if (!guestName) return { error: "Nhập tên khách." };
+  const guests = Number(form.num_guests);
+  if (!Number.isInteger(guests) || guests < 1 || guests > 40) return { error: "Số khách từ 1 đến 40." };
+  const total = parseAmount(form.total_amount);
+  if (total === undefined) return { error: "Tổng tiền chỉ gồm chữ số, ví dụ 1.800.000." };
+  // Ghi tiền vào doanh thu thì nhân viên phải thấy đúng số tiền mình đã nhận.
+  if (form.paid && total === null) return { error: "Đã nhận tiền thì nhập số tiền đã nhận." };
+  return {
+    payload: {
+      room_id: form.room_id,
+      check_in: form.check_in,
+      check_out: form.check_out,
+      guest_name: guestName,
+      guest_phone: form.guest_phone.trim() || null,
+      guest_email: form.guest_email.trim(),
+      num_guests: guests,
+      total_amount: total,
+      note: form.note.trim() || null,
+      paid: form.paid,
+      channel: form.channel,
+    },
+  };
+}
+
+export function roomBlockPayload(form: RoomBlockForm): Checked<RoomBlockPayload> {
+  if (!form.room_id) return { error: "Chọn phòng." };
+  if (!form.start_date || !form.end_date) return { error: "Chọn ngày bắt đầu khoá và ngày mở lại." };
+  if (form.end_date <= form.start_date) return { error: "Ngày mở lại phải sau ngày bắt đầu khoá." };
+  return { payload: { room_id: form.room_id, start_date: form.start_date, end_date: form.end_date, reason: form.reason.trim() || null } };
 }

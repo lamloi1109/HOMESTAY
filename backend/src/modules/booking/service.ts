@@ -32,7 +32,7 @@ export interface BookingRecord extends QueryResultRow {
   currency: string;
 }
 const bookingFields = `id, code, org_id, property_id, room_id, user_id, guest_name, guest_email,
- check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency`;
+ check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency, channel`;
 export function bookingResponse(booking: BookingRecord) {
   const { user_id: _userId, ...response } = booking;
   return response;
@@ -83,6 +83,46 @@ export async function quoteNights(db: Pool | PoolClient, roomTypeId: string, che
 }
 const sumPrices = (nights: NightPrice[]) => nights.reduce((sum, night) => sum + BigInt(night.price), 0n).toString();
 
+export const TAKEN_BY_BOOKING = 'phòng đã có người giữ trong khoảng ngày này';
+export const TAKEN_BY_LEASE = 'căn đang có hợp đồng thuê tháng trong khoảng ngày này';
+export const TAKEN_BY_BLOCK = 'phòng đang bị khoá trong khoảng ngày này';
+/** Nights a monthly lease holds: from start_date through end_date, the last day being still the tenant's night. */
+const leaseOverlaps = (from: string, to: string) => `l.start_date < ${to}::date AND l.end_date >= ${from}::date`;
+const leaseOnRoom = (room: string) => `l.property_id=(SELECT rt.property_id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id WHERE r.id=${room})`;
+const blockOverlaps = (from: string, to: string) => `rb.start_date < ${to}::date AND rb.end_date > ${from}::date`;
+
+/**
+ * Why a room cannot be sold for the nights [from, to), or null when it is free:
+ * a booking holding a night, a monthly lease on its unit, or a staff block.
+ * Call it on the connection that locked the room row, after expiring stale holds.
+ */
+export async function roomConflict(db: PoolClient, roomId: string, from: string, to: string): Promise<string | null> {
+  if ((await db.query('SELECT 1 FROM booking_nights WHERE room_id=$1 AND night >= $2::date AND night < $3::date LIMIT 1', [roomId, from, to])).rows.length) return TAKEN_BY_BOOKING;
+  if ((await db.query(`SELECT 1 FROM leases l WHERE ${leaseOnRoom('$1')} AND ${leaseOverlaps('$2', '$3')} LIMIT 1`, [roomId, from, to])).rows.length) return TAKEN_BY_LEASE;
+  if ((await db.query(`SELECT 1 FROM room_blocks rb WHERE rb.room_id=$1 AND ${blockOverlaps('$2', '$3')} LIMIT 1`, [roomId, from, to])).rows.length) return TAKEN_BY_BLOCK;
+  return null;
+}
+
+/** Write one manual payment and its double entry: cash in, room revenue earned. */
+async function recordPayment(db: PoolClient, booking: BookingRecord): Promise<void> {
+  // A failed online attempt may already hold the booking's one payment row: it becomes the manual payment.
+  // A pending or refunded row is left alone (mark-paid refuses those bookings before getting here).
+  const payment = (await db.query<{ id: string }>(`INSERT INTO payments(booking_id,provider,status,amount,currency)
+    VALUES($1,'manual','success',$2,$3)
+    ON CONFLICT (booking_id) DO UPDATE SET provider='manual', status='success', amount=EXCLUDED.amount,
+      currency=EXCLUDED.currency, updated_at=now() WHERE payments.status = 'failed'
+    RETURNING id`, [booking.id, booking.total_amount, booking.currency])).rows[0];
+  if (!payment) throw new HttpError(409, 'booking đã có thanh toán');
+  // A free stay has nothing to post: ledger rows must carry a non-zero debit or credit.
+  if (BigInt(booking.total_amount) === 0n) return;
+  const group = randomUUID();
+  const memo = `Thanh toán booking ${booking.code}`;
+  for (const [account, debit, credit] of [['cash', booking.total_amount, '0'], ['room_revenue', '0', booking.total_amount]] as const) {
+    await db.query(`INSERT INTO ledger_entries(txn_group_id,org_id,account,booking_id,payment_id,debit,credit,memo)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [group, booking.org_id, account, booking.id, payment.id, debit, credit, memo]);
+  }
+}
+
 /** What a stay costs before any room is held; the same numbers createBooking will charge. */
 /** A unit is bookable from the public site only when it is active and belongs to the public organization. */
 const publicPropertyWhere = (alias: string, slugParam: string) =>
@@ -109,8 +149,8 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
       if (room.status !== 'active') throw new HttpError(422, 'phòng đang bảo trì');
       if (input.num_guests > room.capacity) throw new HttpError(422, `tối đa ${room.capacity} khách cho loại phòng này`);
       await expire(db, room.id);
-      const conflicting = await db.query('SELECT id FROM booking_nights WHERE room_id=$1 AND night >= $2::date AND night < $3::date LIMIT 1', [room.id, input.check_in, input.check_out]);
-      if (conflicting.rows.length) throw new HttpError(409, 'phòng đã có người giữ trong khoảng ngày này');
+      const taken = await roomConflict(db, room.id, input.check_in, input.check_out);
+      if (taken) throw new HttpError(409, taken);
       const context = (await db.query<{ property_id: string; org_id: string }>('SELECT rt.property_id,p.org_id FROM room_types rt JOIN properties p ON p.id=rt.property_id WHERE rt.id=$1', [room.room_type_id])).rows[0]!;
       const nights = await quoteNights(db, room.room_type_id, input.check_in, input.check_out);
       const total = sumPrices(nights);
@@ -135,6 +175,108 @@ export async function createBooking(pool: Pool, input: BookingInput, userId: str
   }
 }
 
+export interface StaffBookingInput extends Omit<BookingInput, 'guest_email'> {
+  guest_email: string;
+  /** The price agreed with the guest; null charges the rate table. */
+  total_amount: string | null;
+  /** Staff already received the money: record the payment with the booking. */
+  paid: boolean;
+  /** Where the guest booked: phone, Zalo, WeChat, a booking site, walk-in… */
+  channel: BookingChannel;
+}
+export const BOOKING_CHANNELS = ['web', 'phone', 'zalo', 'wechat', 'booking', 'agoda', 'airbnb', 'walk_in', 'other'] as const;
+export type BookingChannel = typeof BOOKING_CHANNELS[number];
+/**
+ * A stay agreed outside the website (Zalo, WeChat, phone), typed in by staff. It is confirmed at once
+ * and never expires; dates already started are allowed so the record and the revenue stay complete.
+ */
+export async function createStaffBooking(pool: Pool, orgId: string, input: StaffBookingInput, options: StayLimits): Promise<BookingRecord> {
+  const nightsCount = Math.round((Date.parse(input.check_out) - Date.parse(input.check_in)) / 86400000);
+  if (nightsCount <= 0) throw new HttpError(422, 'check_out phải sau check_in');
+  if (nightsCount > options.maxBookingNights) throw new HttpError(422, `tối đa ${options.maxBookingNights} đêm/booking; ở dài hơn thì lập hợp đồng thuê tháng`);
+  try {
+    return await transaction(pool, async db => {
+      const room = (await db.query<{ id: string; status: string; room_type_id: string; property_id: string; capacity: number }>(`
+        SELECT r.id,r.status,r.room_type_id,rt.property_id,rt.capacity_adults+rt.capacity_children AS capacity
+        FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id JOIN properties p ON p.id=rt.property_id
+        WHERE r.id=$1 AND p.org_id=$2 FOR UPDATE OF r`, [input.room_id, orgId])).rows[0];
+      if (!room) throw new HttpError(422, 'phòng không thuộc tổ chức này');
+      if (room.status !== 'active') throw new HttpError(422, 'phòng đang bảo trì');
+      if (input.num_guests > room.capacity) throw new HttpError(422, `tối đa ${room.capacity} khách cho loại phòng này`);
+      await expire(db, room.id);
+      const taken = await roomConflict(db, room.id, input.check_in, input.check_out);
+      if (taken) throw new HttpError(409, taken);
+      const nights = await quoteNights(db, room.room_type_id, input.check_in, input.check_out);
+      const booking = (await db.query<BookingRecord>(`
+        INSERT INTO bookings (id,code,org_id,property_id,room_id,user_id,guest_name,guest_email,guest_phone,num_guests,
+          check_in,check_out,status,expires_at,version,total_amount,currency,note,channel)
+        VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,$9,$10,$11,'confirmed',NULL,0,$12,'VND',$13,$14)
+        RETURNING ${bookingFields}`, [randomUUID(), bookingCode(), orgId, room.property_id, room.id,
+          input.guest_name.trim(), input.guest_email.trim(), input.guest_phone?.trim() || null, input.num_guests,
+          input.check_in, input.check_out, input.total_amount ?? sumPrices(nights), input.note?.trim() || null, input.channel])).rows[0]!;
+      for (const night of nights) {
+        await db.query('INSERT INTO booking_nights (id,booking_id,room_id,night,price) VALUES ($1,$2,$3,$4,$5)', [randomUUID(), booking.id, room.id, night.night, night.price]);
+      }
+      if (input.paid) await recordPayment(db, booking);
+      return booking;
+    });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      throw new HttpError(409, TAKEN_BY_BOOKING);
+    }
+    throw error;
+  }
+}
+
+export const MAX_BLOCK_NIGHTS = 366;
+/** Close a room for [start, end): only free nights can be blocked, so a sold stay is never silently hidden. */
+export async function createRoomBlock(pool: Pool, orgId: string, userId: string, input: { room_id: string; start_date: string; end_date: string; reason: string | null }) {
+  const nights = Math.round((Date.parse(input.end_date) - Date.parse(input.start_date)) / 86400000);
+  if (nights <= 0) throw new HttpError(422, 'Ngày mở lại phải sau ngày bắt đầu khoá');
+  if (nights > MAX_BLOCK_NIGHTS) throw new HttpError(422, `Khoá tối đa ${MAX_BLOCK_NIGHTS} đêm mỗi lần`);
+  return transaction(pool, async db => {
+    const room = (await db.query<{ id: string }>(`SELECT r.id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id
+      JOIN properties p ON p.id=rt.property_id WHERE r.id=$1 AND p.org_id=$2 FOR UPDATE OF r`, [input.room_id, orgId])).rows[0];
+    if (!room) throw new HttpError(422, 'phòng không thuộc tổ chức này');
+    await expire(db, room.id);
+    const taken = await roomConflict(db, room.id, input.start_date, input.end_date);
+    // Overlapping blocks are harmless; booked or leased nights must be moved or cancelled first.
+    if (taken && taken !== TAKEN_BY_BLOCK) throw new HttpError(409, taken);
+    return (await db.query(`INSERT INTO room_blocks(org_id,room_id,start_date,end_date,reason,created_by_user_id)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING id,org_id,room_id,start_date::text,end_date::text,reason,created_by_user_id,created_at`,
+    [orgId, room.id, input.start_date, input.end_date, input.reason?.trim() || null, userId])).rows[0];
+  });
+}
+export async function getRoomBlock(pool: Pool, id: string): Promise<{ id: string; org_id: string }> {
+  const block = (await pool.query<{ id: string; org_id: string }>('SELECT id,org_id FROM room_blocks WHERE id=$1', [id])).rows[0];
+  if (!block) throw new HttpError(404, 'Không tìm thấy ngày khoá');
+  return block;
+}
+export async function deleteRoomBlock(pool: Pool, id: string): Promise<void> {
+  if (!(await pool.query('DELETE FROM room_blocks WHERE id=$1', [id])).rowCount) throw new HttpError(404, 'Không tìm thấy ngày khoá');
+}
+
+/**
+ * Lock every room of a unit and refuse a lease over nights already sold or blocked.
+ * Lease nights run from start_date through end_date; other leases are not compared here.
+ */
+export async function assertLeaseNightsFree(db: PoolClient, propertyId: string, start: string, end: string): Promise<void> {
+  if (end < start) throw new HttpError(422, 'Ngày kết thúc hợp đồng phải từ ngày bắt đầu trở đi');
+  const rooms = (await db.query<{ id: string }>(`SELECT r.id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id
+    WHERE rt.property_id=$1 ORDER BY r.id FOR UPDATE OF r`, [propertyId])).rows;
+  const dayAfterEnd = new Date(Date.parse(`${end}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  for (const room of rooms) {
+    await expire(db, room.id);
+    const booked = (await db.query<{ code: string; check_in: string; check_out: string }>(`SELECT b.code, to_char(b.check_in,'DD/MM/YYYY') AS check_in, to_char(b.check_out,'DD/MM/YYYY') AS check_out
+      FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id
+      WHERE bn.room_id=$1 AND bn.night >= $2::date AND bn.night < $3::date ORDER BY bn.night LIMIT 1`, [room.id, start, dayAfterEnd])).rows[0];
+    if (booked) throw new HttpError(409, `Căn đã có booking ${booked.code} (${booked.check_in} → ${booked.check_out}) trong khoảng ngày của hợp đồng`);
+    const blocked = (await db.query<{ start_date: string }>(`SELECT to_char(rb.start_date,'DD/MM/YYYY') AS start_date FROM room_blocks rb
+      WHERE rb.room_id=$1 AND ${blockOverlaps('$2', '$3')} ORDER BY rb.start_date LIMIT 1`, [room.id, start, dayAfterEnd])).rows[0];
+    if (blocked) throw new HttpError(409, `Căn đang bị khoá từ ${blocked.start_date}, trùng khoảng ngày của hợp đồng`);
+  }
+}
+
 export async function getBooking(pool: Pool, id: string): Promise<BookingRecord> {
   const booking = (await pool.query<BookingRecord>(`SELECT ${bookingFields} FROM bookings WHERE id=$1`, [id])).rows[0];
   if (!booking) throw new HttpError(404, 'Không tìm thấy booking');
@@ -147,12 +289,14 @@ export async function getBookingByCode(pool: Pool, code: string): Promise<Bookin
 }
 export type BookingAction = 'confirm' | 'cancel' | 'check_in' | 'check_out';
 const STALE = 'booking đã bị thay đổi bởi thao tác khác (version/status không khớp)';
+const PAID_CANCEL = 'booking đã nhận tiền nên chưa hủy được ở đây; hoàn tiền chưa có trong hệ thống';
 /** Today's date where the homestay operates; check-in eligibility is judged in Vietnam time. */
 export const vietnamDateOf = (timestamp: string) => `((${timestamp}) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
 export const vietnamToday = vietnamDateOf('clock_timestamp()');
 const transitions: Record<BookingAction, { to: string; from: string[]; guard?: string }> = {
   confirm: { to: 'confirmed', from: ['pending'], guard: 'AND expires_at >= clock_timestamp()' },
-  cancel: { to: 'cancelled', from: ['pending', 'confirmed'] },
+  // Money already recorded stays in the revenue report, so a paid stay is not cancelled here (refunds are not built yet).
+  cancel: { to: 'cancelled', from: ['pending', 'confirmed'], guard: `AND NOT EXISTS (SELECT 1 FROM payments pm WHERE pm.booking_id=bookings.id AND pm.status='success')` },
   check_in: { to: 'checked_in', from: ['confirmed'], guard: `AND check_in <= ${vietnamToday}` },
   check_out: { to: 'checked_out', from: ['checked_in'] },
 };
@@ -165,6 +309,11 @@ export async function transitionBooking(pool: Pool, id: string, expectedVersion:
       ${rule.guard ?? ''} RETURNING ${bookingFields}`,
     [id, expectedVersion, rule.to, rule.from]);
     if (!result.rows[0]) {
+      if (action === 'cancel') {
+        const paid = await db.query(`SELECT 1 FROM bookings b JOIN payments pm ON pm.booking_id=b.id AND pm.status='success'
+          WHERE b.id=$1 AND b.version=$2 AND b.status IN ('pending','confirmed')`, [id, expectedVersion]);
+        if (paid.rows.length) throw new HttpError(409, PAID_CANCEL);
+      }
       if (action === 'check_in') {
         const early = await db.query(`SELECT 1 FROM bookings WHERE id=$1 AND version=$2 AND status='confirmed' AND check_in > ${vietnamToday}`, [id, expectedVersion]);
         if (early.rows.length) throw new HttpError(409, 'chưa tới ngày nhận phòng');
@@ -177,18 +326,23 @@ export async function transitionBooking(pool: Pool, id: string, expectedVersion:
     return result.rows[0];
   });
 }
-/** Owner saw the bank transfer: record a manual payment and confirm the hold, all or nothing. */
+/**
+ * Staff received the money: record one manual payment and its revenue, all or nothing.
+ * A web hold is confirmed by it; a stay already confirmed, under way or finished keeps its status.
+ * This is the only step that records money, so the admin offers it instead of a bare "confirm".
+ */
 export async function markBookingPaid(pool: Pool, id: string, expectedVersion: number): Promise<BookingRecord> {
   try {
     return await transaction(pool, async db => {
       const result = await db.query<BookingRecord>(`
-        UPDATE bookings SET status='confirmed',version=version+1,expires_at=NULL,updated_at=now()
-        WHERE id=$1 AND version=$2 AND status='pending' AND expires_at >= clock_timestamp()
-        AND NOT EXISTS (SELECT 1 FROM payments WHERE booking_id=$1) RETURNING ${bookingFields}`, [id, expectedVersion]);
+        UPDATE bookings SET status=CASE WHEN status='pending' THEN 'confirmed'::booking_status ELSE status END,
+          version=version+1,expires_at=NULL,updated_at=now()
+        WHERE id=$1 AND version=$2 AND status IN ('pending','confirmed','checked_in','checked_out')
+        AND (status <> 'pending' OR expires_at >= clock_timestamp())
+        AND NOT EXISTS (SELECT 1 FROM payments WHERE booking_id=$1 AND status <> 'failed') RETURNING ${bookingFields}`, [id, expectedVersion]);
       const booking = result.rows[0];
-      if (!booking) throw new HttpError(409, 'booking không còn ở trạng thái giữ chỗ, đã hết hạn, đã có thanh toán hoặc version không khớp');
-      await db.query(`INSERT INTO payments(booking_id,provider,status,amount,currency) VALUES($1,'manual','success',$2,$3)`,
-        [id, booking.total_amount, booking.currency]);
+      if (!booking) throw new HttpError(409, 'booking đã hủy, đã hết hạn giữ chỗ, đã có thanh toán hoặc version không khớp');
+      await recordPayment(db, booking);
       return booking;
     });
   } catch (error) {
@@ -205,14 +359,29 @@ export async function listBookings(pool: Pool, orgId: string, status?: string): 
   return (await pool.query<BookingRecord>(`SELECT ${bookingFields} FROM bookings WHERE org_id=$1 ${status ? 'AND status=$2' : ''} ORDER BY created_at DESC LIMIT 200`, status ? [orgId, status] : [orgId])).rows;
 }
 const holdingBooking = `b.status IN ('pending','confirmed','checked_in') AND (b.status != 'pending' OR b.expires_at >= clock_timestamp())`;
+/** Nights in [from, to) the room cannot be sold: held by a booking, a monthly lease on its unit, or a block. */
 export async function unavailableNights(pool: Pool, roomId: string, from: string, to: string): Promise<string[]> {
-  const result = await pool.query<{ night: string }>(`SELECT bn.night::text FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id WHERE bn.room_id=$1 AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking} ORDER BY bn.night`, [roomId, from, to]);
+  const series = (start: string, end: string) => `generate_series((${start})::timestamp, (${end})::timestamp, interval '1 day') d(night)`;
+  const result = await pool.query<{ night: string }>(`
+    SELECT bn.night::text AS night FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id
+      WHERE bn.room_id=$1 AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking}
+    UNION SELECT d.night::date::text FROM leases l,
+      ${series('greatest(l.start_date,$2::date)', 'least(l.end_date,$3::date-1)')}
+      WHERE ${leaseOnRoom('$1')} AND ${leaseOverlaps('$2', '$3')}
+    UNION SELECT d.night::date::text FROM room_blocks rb,
+      ${series('greatest(rb.start_date,$2::date)', 'least(rb.end_date,$3::date)-1')}
+      WHERE rb.room_id=$1 AND ${blockOverlaps('$2', '$3')}
+    ORDER BY 1`, [roomId, from, to]);
   return result.rows.map(row => row.night);
 }
 export async function availableRooms(pool: Pool, roomTypeId: string, from: string, to: string) {
   if (!(await pool.query('SELECT id FROM room_types WHERE id=$1', [roomTypeId])).rows.length) throw new HttpError(404, 'Room type không tồn tại');
   if (from >= to) return [];
-  return (await pool.query(`SELECT r.id,r.room_type_id,r.code,r.status FROM rooms r WHERE r.room_type_id=$1 AND r.status='active' AND NOT EXISTS (SELECT 1 FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id WHERE bn.room_id=r.id AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking}) ORDER BY r.code`, [roomTypeId, from, to])).rows;
+  return (await pool.query(`SELECT r.id,r.room_type_id,r.code,r.status FROM rooms r WHERE r.room_type_id=$1 AND r.status='active'
+    AND NOT EXISTS (SELECT 1 FROM booking_nights bn JOIN bookings b ON b.id=bn.booking_id WHERE bn.room_id=r.id AND bn.night >= $2::date AND bn.night < $3::date AND ${holdingBooking})
+    AND NOT EXISTS (SELECT 1 FROM leases l WHERE ${leaseOnRoom('r.id')} AND ${leaseOverlaps('$2', '$3')})
+    AND NOT EXISTS (SELECT 1 FROM room_blocks rb WHERE rb.room_id=r.id AND ${blockOverlaps('$2', '$3')})
+    ORDER BY r.code`, [roomTypeId, from, to])).rows;
 }
 
 /** Details the owner needs in a booking notification (room code, property, phone). */
@@ -237,9 +406,20 @@ export async function bookingCalendar(pool: Pool, orgId: string, from: string, t
     WHERE p.org_id=$1 ORDER BY p.name, p.id, r.code`, [orgId]);
   const bookings = await pool.query(`
     SELECT id, code, org_id, property_id, room_id, guest_name, guest_email, guest_phone,
-      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency, note
+      check_in::text, check_out::text, num_guests, status, expires_at, version, total_amount::text, currency, note, channel,
+      (SELECT pm.status::text FROM payments pm WHERE pm.booking_id=b.id) AS payment_status
     FROM bookings b
-    WHERE b.org_id=$1 AND b.check_in < $3::date AND b.check_out > $2::date AND ${holdingBooking}
+    WHERE b.org_id=$1 AND b.check_in < $3::date AND b.check_out > $2::date
+      -- A finished stay stays on the calendar until its money is recorded, so it cannot be forgotten.
+      AND (${holdingBooking} OR (b.status='checked_out' AND NOT EXISTS (SELECT 1 FROM payments pm WHERE pm.booking_id=b.id AND pm.status='success')))
     ORDER BY b.check_in, b.code`, [orgId, from, to]);
-  return { org_id: orgId, from, to, rooms: rooms.rows, bookings: bookings.rows };
+  // Monthly leases hold their unit's rooms through end_date; blocks close one room until end_date.
+  const leases = await pool.query(`
+    SELECT l.id, l.property_id, l.guest_name, l.nationality, l.phone, l.start_date::text, l.end_date::text,
+      l.monthly_rent::text, l.residence_status
+    FROM leases l WHERE l.org_id=$1 AND ${leaseOverlaps('$2', '$3')} ORDER BY l.start_date, l.id`, [orgId, from, to]);
+  const blocks = await pool.query(`
+    SELECT rb.id, rb.room_id, rb.start_date::text, rb.end_date::text, rb.reason
+    FROM room_blocks rb WHERE rb.org_id=$1 AND ${blockOverlaps('$2', '$3')} ORDER BY rb.start_date, rb.id`, [orgId, from, to]);
+  return { org_id: orgId, from, to, rooms: rooms.rows, bookings: bookings.rows, leases: leases.rows, blocks: blocks.rows };
 }

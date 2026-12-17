@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import request from 'supertest';
 import type { Pool } from 'pg';
-import { migrate } from '../src/db/migrate.js';
+import { laterMigrations, migrate } from '../src/db/migrate.js';
 import { seed } from '../src/db/seed.js';
 import { setupTest } from './helpers.js';
 
@@ -33,7 +33,7 @@ test('fresh setup and explicit demo seed repeat without overwriting operational 
     await seed(ctx.pool, true, 'demo-test-password');
     await migrate(ctx.pool);
     assert.deepEqual(await records(ctx.pool), before);
-    assert.equal((await ctx.pool.query('SELECT count(*) FROM node_migrations')).rows[0].count, '1');
+    assert.equal((await ctx.pool.query('SELECT count(*) FROM node_migrations')).rows[0].count, String(1 + (await laterMigrations()).length));
   } finally { await ctx.close(); }
 });
 
@@ -65,7 +65,10 @@ test('adopting a populated legacy head preserves accounts, booking codes, operat
     const before = await records(ctx.pool);
     await migrate(ctx.pool);
     await migrate(ctx.pool);
-    assert.deepEqual(await records(ctx.pool), before);
+    // Every existing record is untouched; later migrations add new, empty tables and bookings get channel 'web'.
+    // This booking already has ledger rows, so the revenue back-fill leaves it alone.
+    const bookingRows = before.bookings as Array<{ row: Record<string, unknown> }>;
+    assert.deepEqual(await records(ctx.pool), { ...before, room_blocks: [], bookings: bookingRows.map(({ row }) => ({ row: { ...row, channel: 'web' } })) });
     await request(ctx.app).post('/api/v1/auth/login')
       .send({ email: 'owner@example.com', password: 'demo-test-password' }).expect(200);
     const lookup = await request(ctx.app).get('/api/v1/bookings/LEGACY35').expect(200);
@@ -93,5 +96,38 @@ test('unrecognized schemas, old heads and missing room-night uniqueness fail wit
     await assert.rejects(migrate(ctx.pool), /Schema differs/);
     assert.deepEqual(await records(ctx.pool), before);
     assert.equal((await ctx.pool.query("SELECT to_regclass('node_migrations') AS name")).rows[0].name, null);
+  } finally { await ctx.close(); }
+});
+
+test('adoption back-fills revenue for paid stays that have no ledger rows, once', async () => {
+  const ctx = await setupTest({ initialize: false });
+  try {
+    await ctx.pool.query(await legacySql());
+    await seed(ctx.pool, true, 'demo-test-password');
+    const property = (await ctx.pool.query("SELECT id,org_id FROM properties WHERE unit_code='L1.29.08'")).rows[0];
+    const room = (await ctx.pool.query(`SELECT r.id FROM rooms r JOIN room_types rt ON rt.id=r.room_type_id
+      WHERE rt.property_id=$1`, [property.id])).rows[0];
+    const paid = async (code: string, status: string, paymentStatus: string, amount: number) => {
+      const booking = (await ctx.pool.query(`INSERT INTO bookings(code,org_id,property_id,room_id,guest_name,guest_email,
+        num_guests,check_in,check_out,status,version,total_amount,currency)
+        VALUES($1,$2,$3,$4,'G','g@example.com',1,'2030-06-01','2030-06-02',$5,1,$6,'VND') RETURNING id`,
+      [code, property.org_id, property.id, room.id, status, amount])).rows[0];
+      await ctx.pool.query(`INSERT INTO payments(booking_id,provider,status,amount,currency,created_at)
+        VALUES($1,'manual',$2,$3,'VND','2026-03-04T05:00:00Z')`, [booking.id, paymentStatus, amount]);
+      return booking.id as string;
+    };
+    const done = await paid('PAIDOUT1', 'checked_out', 'success', 900000);
+    await paid('CANCELD1', 'cancelled', 'success', 500000);
+    await paid('FAILED01', 'confirmed', 'failed', 700000);
+    await paid('FREESTAY', 'confirmed', 'success', 0);
+    await migrate(ctx.pool);
+    await migrate(ctx.pool);
+    const rows = (await ctx.pool.query(`SELECT booking_id,account,debit::text,credit::text,memo,created_at
+      FROM ledger_entries ORDER BY account`)).rows;
+    assert.deepEqual(rows.map(r => [r.booking_id, r.account, r.debit, r.credit, r.memo]), [
+      [done, 'cash', '900000', '0', 'Thanh toán booking PAIDOUT1 (ghi bù)'],
+      [done, 'room_revenue', '0', '900000', 'Thanh toán booking PAIDOUT1 (ghi bù)'],
+    ]);
+    assert.equal(new Date(rows[0].created_at).toISOString(), '2026-03-04T05:00:00.000Z');
   } finally { await ctx.close(); }
 });

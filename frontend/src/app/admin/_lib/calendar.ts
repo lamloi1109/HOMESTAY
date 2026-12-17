@@ -322,6 +322,7 @@ export interface StaffBookingForm {
   note: string;
   paid: boolean;
   channel: BookingChannel;
+  guest_nationality: string;
 }
 
 export interface StaffBookingPayload {
@@ -336,6 +337,8 @@ export interface StaffBookingPayload {
   note: string | null;
   paid: boolean;
   channel: BookingChannel;
+  /** Để trống là chưa biết; khách nước ngoài cần khai báo tạm trú. */
+  guest_nationality: string | null;
 }
 
 export interface RoomBlockForm {
@@ -362,7 +365,7 @@ export function parseAmount(text: string): number | null | undefined {
 }
 
 export function emptyBookingForm(today: string, roomId = ""): StaffBookingForm {
-  return { room_id: roomId, check_in: today, check_out: addDays(today, 1), guest_name: "", guest_phone: "", guest_email: "", num_guests: "1", total_amount: "", note: "", paid: false, channel: "phone" };
+  return { room_id: roomId, check_in: today, check_out: addDays(today, 1), guest_name: "", guest_phone: "", guest_email: "", num_guests: "1", total_amount: "", note: "", paid: false, channel: "phone", guest_nationality: "" };
 }
 
 export function emptyBlockForm(today: string, roomId = ""): RoomBlockForm {
@@ -395,6 +398,7 @@ export function staffBookingPayload(form: StaffBookingForm): Checked<StaffBookin
       note: form.note.trim() || null,
       paid: form.paid,
       channel: form.channel,
+      guest_nationality: form.guest_nationality.trim() || null,
     },
   };
 }

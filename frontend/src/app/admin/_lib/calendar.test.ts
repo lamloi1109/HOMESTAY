@@ -92,8 +92,9 @@ test("the staff booking form is checked before it is sent", () => {
   const form = { ...emptyBookingForm("2026-12-12", "r1"), guest_name: "  Chen  ", guest_phone: " ", num_guests: "2", total_amount: "1.800.000", paid: true };
   assert.deepEqual(staffBookingPayload(form).payload, {
     room_id: "r1", check_in: "2026-12-12", check_out: "2026-12-13", guest_name: "Chen", guest_phone: null, guest_email: "",
-    num_guests: 2, total_amount: 1800000, note: null, paid: true, channel: "phone",
+    num_guests: 2, total_amount: 1800000, note: null, paid: true, channel: "phone", guest_nationality: null,
   });
+  assert.equal(staffBookingPayload({ ...form, guest_nationality: " Trung Quốc " }).payload?.guest_nationality, "Trung Quốc");
   assert.equal(staffBookingPayload({ ...form, room_id: "" }).error, "Chọn phòng.");
   assert.equal(staffBookingPayload({ ...form, check_out: "2026-12-12" }).error, "Ngày trả phòng phải sau ngày nhận phòng.");
   assert.equal(staffBookingPayload({ ...form, guest_name: " " }).error, "Nhập tên khách.");

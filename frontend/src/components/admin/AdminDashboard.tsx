@@ -18,16 +18,18 @@ import {
   listMyOrgs,
 } from "@/app/admin/_lib/api";
 import { canWriteBookings, pickAdminOrg } from "@/app/admin/_lib/calendar";
+import { canReadRevenue } from "@/app/admin/_lib/revenue";
 import { Button, Icon, Logo } from "@/components/gaoji";
 import { CalendarView, type CalendarDrawer } from "./CalendarView";
 import { InquiryView } from "./InquiryView";
 import { NoPermission } from "./NoPermission";
 import { PricingView } from "./PricingView";
+import { RevenueView } from "./RevenueView";
 import { LeasesView } from "./LeasesView";
 import { TodayView } from "./TodayView";
 import { UnitsView } from "./UnitsView";
 
-type View = "status" | "calendar" | "pricing" | "inbox" | "units" | "leases";
+type View = "status" | "calendar" | "pricing" | "revenue" | "inbox" | "units" | "leases";
 type Resource = "inquiries" | "units" | "leases";
 // Which admin lists each view reads; any 403 among them replaces the view with the notice.
 // The calendar and pricing views load their own data and show the notice themselves.
@@ -35,6 +37,7 @@ const VIEW_NEEDS: Record<View, Resource[]> = {
   status: [],
   calendar: [],
   pricing: [],
+  revenue: [],
   inbox: ["inquiries"],
   units: ["units"],
   leases: ["leases", "units"],
@@ -44,6 +47,7 @@ const VIEWS: Array<{ id: View; label: string; eyebrow: string; title: string; ic
   { id: "status", label: "Hôm Nay", eyebrow: "Vận Hành Hằng Ngày", title: "Hôm Nay", icon: "door-open" },
   { id: "calendar", label: "Lịch Đặt Phòng", eyebrow: "Booking Theo Đêm", title: "Lịch Đặt Phòng", icon: "calendar-check" },
   { id: "pricing", label: "Bảng Giá", eyebrow: "Giá Theo Mùa & Cuối Tuần", title: "Bảng Giá Phòng", icon: "credit-card" },
+  { id: "revenue", label: "Doanh Thu", eyebrow: "Báo Cáo Theo Tháng", title: "Doanh Thu", icon: "landmark" },
   { id: "inbox", label: "Hộp Yêu Cầu", eyebrow: "Guest Relations", title: "Hộp Yêu Cầu Từ Khách", icon: "users" },
   { id: "units", label: "Quản Lý Căn Hộ", eyebrow: "Danh Mục Cho Thuê", title: "Quản Lý Căn Hộ", icon: "bed-double" },
   { id: "leases", label: "Hợp Đồng & Khách", eyebrow: "Pháp Lý & Cư Trú", title: "Hợp Đồng & Khách Thuê", icon: "shield-check" },
@@ -115,7 +119,9 @@ export function AdminDashboard() {
     setReloadKey((value) => value + 1);
   }
 
-  const active = VIEWS.find((item) => item.id === view) ?? VIEWS[0];
+  // Doanh thu chỉ hiện với tài khoản có quyền xem (chủ nhà); nhân viên không thấy mục này.
+  const visibleViews = VIEWS.filter((item) => item.id !== "revenue" || (org !== null && canReadRevenue(org)));
+  const active = visibleViews.find((item) => item.id === view) ?? visibleViews[0];
   const newCount = inquiries.filter((item) => item.stage === "new").length;
   const todayLabel = new Intl.DateTimeFormat("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
   function openNewBooking() {
@@ -142,7 +148,7 @@ export function AdminDashboard() {
     <aside className="w-full lg:w-[260px] lg:min-h-screen lg:sticky lg:top-0 lg:self-start bg-[var(--jade-900)] text-[var(--gold-050)] flex flex-col border-r border-[rgba(212,175,55,.22)] shrink-0">
       <div className="p-5 border-b border-[rgba(212,175,55,.22)] grid gap-2 justify-items-start"><Logo variant="dark" size="sm" showTagline={false} /><span className="font-sans text-[.625rem] font-semibold uppercase tracking-[.18em] text-[rgba(250,243,234,.55)]">Bảng điều hành nội bộ</span></div>
       <nav aria-label="Khu vực quản trị" className="p-0 flex lg:grid overflow-x-auto gap-px bg-[rgba(212,175,55,.16)]">
-        {VIEWS.map((item) => <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => openView(item.id)} className={`flex-none lg:w-full min-h-13 px-4 lg:px-5 flex items-center gap-3 font-sans text-xs font-semibold uppercase tracking-[.12em] text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--gold-500)] ${view === item.id ? "bg-[var(--jade-700)] text-[var(--gold-050)]" : "bg-[var(--jade-900)] text-[rgba(250,243,234,.62)] hover:text-white"}`}><Icon name={item.icon} size={18} /><span className="flex-1 whitespace-nowrap">{item.label}</span>{item.id === "inbox" && newCount > 0 && <span className="min-w-6 px-1.5 py-0.5 bg-[var(--gold-500)] text-[var(--jade-900)] text-center">{newCount}</span>}</button>)}
+        {visibleViews.map((item) => <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => openView(item.id)} className={`flex-none lg:w-full min-h-13 px-4 lg:px-5 flex items-center gap-3 font-sans text-xs font-semibold uppercase tracking-[.12em] text-left focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[var(--gold-500)] ${view === item.id ? "bg-[var(--jade-700)] text-[var(--gold-050)]" : "bg-[var(--jade-900)] text-[rgba(250,243,234,.62)] hover:text-white"}`}><Icon name={item.icon} size={18} /><span className="flex-1 whitespace-nowrap">{item.label}</span>{item.id === "inbox" && newCount > 0 && <span className="min-w-6 px-1.5 py-0.5 bg-[var(--gold-500)] text-[var(--jade-900)] text-center">{newCount}</span>}</button>)}
       </nav>
       <div className="mt-auto p-5 border-t border-[rgba(212,175,55,.22)] grid gap-3"><div><span className="block font-sans text-[.625rem] font-semibold uppercase tracking-[.18em] text-[rgba(250,243,234,.55)]">Đang đăng nhập</span><strong className="block font-display text-lg font-normal mt-1">{user?.full_name}</strong><span className="font-sans text-xs text-[rgba(250,243,234,.55)] break-all">{user?.email}</span>{org && <span className="block font-sans text-xs text-[rgba(250,243,234,.55)] mt-1">{org.name}</span>}</div><button type="button" onClick={logout} className="min-h-11 flex items-center gap-2 font-sans text-xs font-semibold uppercase tracking-[.14em] text-[var(--gold-500)] focus:outline-none focus:ring-2 focus:ring-[var(--gold-500)]"><Icon name="log-out" size={15} /> Đăng xuất</button><Link href="/" className="min-h-11 flex items-center gap-2 font-sans text-xs font-semibold uppercase tracking-[.14em] text-[rgba(250,243,234,.65)] hover:text-white focus:outline-none focus:ring-2 focus:ring-[var(--gold-500)]"><Icon name="arrow-left" size={15} /> Về trang khách</Link></div>
     </aside>
@@ -154,6 +160,7 @@ export function AdminDashboard() {
         {view === "status" && <TodayView org={org} />}
         {view === "calendar" && <CalendarView key={calendarOpen.key} org={org} initialDrawer={calendarOpen.drawer} />}
         {view === "pricing" && <PricingView org={org} />}
+        {view === "revenue" && <RevenueView org={org} />}
         {view === "inbox" && <InquiryView inquiries={inquiries} onChange={replaceInquiry} />}
         {view === "units" && <UnitsView units={units} onChange={replaceUnit} />}
         {view === "leases" && <LeasesView leases={leases} units={units} onCreate={(lease) => setLeases((items) => [...items, lease].sort((a, b) => a.end_date.localeCompare(b.end_date)))} onChange={replaceLease} />}

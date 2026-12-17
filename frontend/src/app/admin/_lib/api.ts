@@ -232,3 +232,26 @@ export const setRoomHousekeeping = (roomId: string, housekeeping: Housekeeping) 
 export const updateBookingGuest = (bookingId: string, data: { guest_nationality?: string | null; residence_registered?: boolean }) =>
   request<{ id: string; code: string; guest_nationality: string | null; residence_registered_at: string | null }>(
     `/api/v1/bookings/${bookingId}/guest`, { method: "PATCH", body: JSON.stringify(data) });
+export type { MonthlyRevenue, NightlyRevenueRow, MonthlyRevenueRow } from "./revenue";
+export const getMonthlyRevenue = (orgId: string, month: string) =>
+  request<import("./revenue").MonthlyRevenue>(`/api/v1/orgs/${orgId}/revenue/monthly?month=${encodeURIComponent(month)}`);
+
+/** Tải file CSV doanh thu: cần gửi kèm token nên không dùng được link thường. */
+export async function downloadRevenueCsv(orgId: string, month: string): Promise<Blob> {
+  const token = getToken();
+  if (!token) throw new AdminApiError(401, "Bạn cần đăng nhập để tiếp tục.");
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/v1/orgs/${orgId}/revenue/monthly.csv?month=${encodeURIComponent(month)}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: "no-store",
+    });
+  } catch {
+    throw new AdminApiError(0, "Không thể kết nối máy chủ. Kiểm tra backend rồi thử lại.");
+  }
+  if (!response.ok) {
+    const message = await parseError(response);
+    if (response.status === 401) clearAdminSession();
+    throw new AdminApiError(response.status, message);
+  }
+  return response.blob();
+}

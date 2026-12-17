@@ -25,6 +25,8 @@ return 401 for protected endpoints; organization permission failures return 403.
 | POST `/orgs` | `system:admin` in any organization | `name`, `slug` (1–255, lowercase letters/digits/hyphens) | 201 `{id,name,slug}`, with owner membership created atomically; 403 without `system:admin`; 409 slug duplicate; 500 missing seeded owner role |
 | POST `/orgs/:org_id/members` | `org:manage` in org | `email`, `role_code` | 201 `{user_id,org_id,role}`; replaces an existing membership's role; 404 user; 422 role |
 | GET `/orgs/:org_id/revenue` | `revenue:read` in org | — | 200 `{org_id,room_revenue,currency:"VND"}` from ledger credits to `room_revenue` |
+| GET `/orgs/:org_id/revenue/monthly` | `revenue:read` in org | query `month=YYYY-MM` | 200 `{org_id,month,currency,nightly:{total,rows},monthly:{total,rows}}`: nightly = `room_revenue` ledger credits recorded in that month (Vietnam time) with booking, room, channel and payment provider; monthly = each lease overlapping the month, `amount = round(monthly_rent × days / days_in_month)` (an estimate from the contract, not money received); 422 bad month |
+| GET `/orgs/:org_id/revenue/monthly.csv` | `revenue:read` in org | query `month=YYYY-MM` | 200 `text/csv; charset=utf-8`, `attachment; filename="doanh-thu-YYYY-MM.csv"`, UTF-8 BOM, CRLF lines, the same two sections with totals; text cells starting with `= + - @` get a leading `'` so spreadsheets never run them; 422 bad month |
 
 User projection: `id,email,full_name,phone`. Email lookup is normalized lowercase,
 retaining Unicode local parts, NFC normalization and Unicode IDNA domains (including

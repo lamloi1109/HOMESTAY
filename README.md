@@ -70,6 +70,32 @@ NODE_ENV=production npm start
 
 Trên PowerShell, đặt `$env:NODE_ENV='production'` trước `npm start`.
 
+### Database production mới (trống)
+
+`db:seed` thường chỉ tạo role và tiện ích, không tạo org hay căn hộ. Trên database mới, không ai có
+quyền `system:admin` để tạo org, và trang quản trị không tạo được căn, nên dùng `--catalog` một lần:
+
+```bash
+cd backend
+node dist/db/migrate.js
+node dist/db/seed.js --catalog
+```
+
+Lệnh này tạo org `gaoji-house`, 5 căn trong `seed-data.ts` (đang `active`, kèm loại phòng, phòng và
+sức chứa bằng `max_guests`) và các dịch vụ. Không tạo tài khoản, khách, yêu cầu tư vấn hay hợp đồng,
+nên chạy được với `NODE_ENV=production`. Chạy lại không sửa căn hay dịch vụ đã có. Kiểm tra giá và số
+khách trong `seed-data.ts` trước khi chạy, hoặc sửa trong trang quản trị sau đó.
+
+Sau đó tạo tài khoản admin thật. Site không có trang đăng ký, nên gọi API: tạm đặt
+`HOMESTAY_ALLOW_REGISTRATION=true` cho backend, rồi
+
+```bash
+curl -X POST <API_URL>/api/v1/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"<email-admin>","password":"<mật khẩu>","full_name":"<tên>"}'
+```
+
+Tắt lại biến đó, rồi chạy `node dist/db/grant-owner.js <email-admin>` và đăng nhập ở `/admin`.
+
 ### Checklist deploy: vận hành booking (#49)
 
 Làm theo đúng thứ tự, trong cùng một lần release:

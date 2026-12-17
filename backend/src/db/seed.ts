@@ -10,25 +10,17 @@ export function demoPassword(env: NodeJS.ProcessEnv = process.env): string {
   return env.HOMESTAY_DEMO_PASSWORD || randomBytes(12).toString('base64url');
 }
 
-async function seedDemo(client: PoolClient, password: string) {
+/**
+ * The public organization with its apartments, rooms and services. It holds no accounts,
+ * guests, inquiries or leases, so it is safe to load into the live database: a fresh
+ * production database otherwise has no org, and nobody has the system:admin right to create one.
+ * Existing units and services are left as they are on a rerun.
+ */
+async function seedCatalog(client: PoolClient): Promise<string> {
   const orgResult = await client.query<{ id: string }>(`INSERT INTO organizations(name,slug)
     VALUES('Gaoji House Serviced Apartments','gaoji-house') ON CONFLICT(slug) DO NOTHING RETURNING id`);
   const orgId = orgResult.rows[0]?.id ?? (await client.query<{ id: string }>(
     "SELECT id FROM organizations WHERE slug='gaoji-house'")).rows[0]!.id;
-  const hashed = await hash(password, 12);
-  for (const [email, fullName] of [
-    ['owner@gaojihouse.vn', 'Chủ Nhà Gaoji House'],
-    ['owner@example.com', 'Quản Lý Vận Hành Demo'],
-  ]) {
-    const user = await client.query<{ id: string }>(`INSERT INTO users(email,hashed_password,full_name,phone,is_active)
-      VALUES($1,$2,$3,'0889237833',true) ON CONFLICT(email) DO NOTHING RETURNING id`,
-    [email, hashed, fullName]);
-    // Existing accounts and memberships are operational data; never change
-    // their credentials or grant them a new owner membership on a rerun.
-    if (user.rows[0]) await client.query(`INSERT INTO user_org_roles(user_id,org_id,role_id)
-      SELECT $1,$2,id FROM roles WHERE code='owner' ON CONFLICT(user_id,org_id) DO NOTHING`,
-    [user.rows[0].id, orgId]);
-  }
   for (const service of SERVICE_SEED) {
     await client.query(`INSERT INTO tour_services(org_id,name,category,price,price_unit,description,icon,is_active,sort_order)
       SELECT $1::uuid,$2::varchar,$3::varchar,$4::numeric,$5::varchar,$6::text,$7::varchar,true,$8::integer WHERE NOT EXISTS
@@ -54,6 +46,26 @@ async function seedDemo(client: PoolClient, password: string) {
     await client.query("INSERT INTO rooms(room_type_id,code,status) VALUES($1,$2,'active')", [roomType.rows[0]!.id, unit.unit_code]);
     await client.query('INSERT INTO property_amenities(property_id,amenity_id) SELECT $1,id FROM amenities', [propertyId]);
   }
+  return orgId;
+}
+
+/** Catalog plus demo owner accounts, a sample inquiry and a sample lease. Never for production. */
+async function seedDemo(client: PoolClient, password: string) {
+  const orgId = await seedCatalog(client);
+  const hashed = await hash(password, 12);
+  for (const [email, fullName] of [
+    ['owner@gaojihouse.vn', 'Chủ Nhà Gaoji House'],
+    ['owner@example.com', 'Quản Lý Vận Hành Demo'],
+  ]) {
+    const user = await client.query<{ id: string }>(`INSERT INTO users(email,hashed_password,full_name,phone,is_active)
+      VALUES($1,$2,$3,'0889237833',true) ON CONFLICT(email) DO NOTHING RETURNING id`,
+    [email, hashed, fullName]);
+    // Existing accounts and memberships are operational data; never change
+    // their credentials or grant them a new owner membership on a rerun.
+    if (user.rows[0]) await client.query(`INSERT INTO user_org_roles(user_id,org_id,role_id)
+      SELECT $1,$2,id FROM roles WHERE code='owner' ON CONFLICT(user_id,org_id) DO NOTHING`,
+    [user.rows[0].id, orgId]);
+  }
   await client.query(`INSERT INTO inquiries(org_id,property_id,guest_name,phone,zalo,email,rental_term,guest_count,channel,stage,note)
     SELECT $1,id,'Nguyễn Hoàng Nam','0912345678','0912345678','nam.nguyen@example.com','3 tháng',2,'zalo','talking',
       'Khách cần thuê cho chuyên gia Nhật Bản, yêu cầu xuất hóa đơn VAT.'
@@ -67,7 +79,8 @@ async function seedDemo(client: PoolClient, password: string) {
       (SELECT 1 FROM leases WHERE property_id=properties.id)`, [orgId]);
 }
 
-export async function seed(pool: Pool, demo = false, password = demoPassword()): Promise<void> {
+/** demo implies catalog; catalog alone adds the public org, apartments and services only. */
+export async function seed(pool: Pool, demo = false, password = demoPassword(), catalog = false): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -81,6 +94,7 @@ export async function seed(pool: Pool, demo = false, password = demoPassword()):
         ON CONFLICT(code) DO NOTHING`, [code, name, icon, group]);
     }
     if (demo) await seedDemo(client, password);
+    else if (catalog) await seedCatalog(client);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -90,6 +104,7 @@ export async function seed(pool: Pool, demo = false, password = demoPassword()):
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const demo = process.argv.includes('--demo');
+  const catalog = process.argv.includes('--catalog');
   // Demo data includes owner accounts; it must never be loaded into the live database.
   if (demo && process.env.NODE_ENV === 'production') {
     console.error('Refusing to seed demo accounts with NODE_ENV=production');
@@ -98,8 +113,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const pool = new Pool({ connectionString: loadConfig().databaseUrl });
   try {
     const password = demoPassword();
-    await seed(pool, demo, password);
-    console.log(demo ? 'Reference and demo data inserted; existing records preserved' : 'Reference data inserted; existing records preserved');
+    await seed(pool, demo, password, catalog);
+    console.log(demo ? 'Reference and demo data inserted; existing records preserved'
+      : catalog ? 'Reference data and the gaoji-house catalog inserted; existing records preserved'
+        : 'Reference data inserted; existing records preserved');
     if (demo && !process.env.HOMESTAY_DEMO_PASSWORD) console.log(`New demo accounts (if any) use password: ${password}`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Seed failed');

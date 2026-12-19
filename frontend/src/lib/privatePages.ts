@@ -1,7 +1,8 @@
 /**
  * Trang riêng tư không cho máy tìm kiếm lưu: trang quản trị, trang tra cứu và trang booking của khách
- * (có tên khách, ngày ở, số tiền). robots.txt chỉ xin crawler đừng ghé; header X-Robots-Tag mới bảo
- * Google đừng đưa trang lên kết quả, kể cả khi có ai dán link ở chỗ công khai.
+ * (có tên khách, ngày ở, số tiền). Header X-Robots-Tag bảo Google đừng đưa trang lên kết quả, kể cả
+ * khi có ai dán link ở chỗ công khai. Đừng chặn các đường dẫn này trong robots.txt: Google không tải
+ * được trang thì không thấy header.
  */
 export const PRIVATE_PATHS = ["/admin", "/lookup", "/bookings/"] as const;
 

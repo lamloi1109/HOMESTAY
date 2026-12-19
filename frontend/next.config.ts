@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { noindexHeaders } from "./src/lib/privatePages.ts";
 
 // Basic hardening for every page. A full script CSP is left out on purpose: the site embeds
 // Google Maps and TikTok, and a wrong policy would blank those sections.
@@ -13,7 +14,7 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }, ...noindexHeaders()];
   },
   async redirects() {
     const assetBaseUrl = process.env.NEXT_PUBLIC_ASSET_BASE_URL?.replace(/\/$/, "");

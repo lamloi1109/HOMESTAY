@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { HttpError } from '../../core.js';
-import { vietnamToday } from './service.js';
+import { vietnamDateOf, vietnamToday } from './service.js';
 
 const VIETNAMESE = new Set(['viet nam', 'vietnam', 'vn', 'vnm', 'viet', 'vietnamese', 'nguoi viet', 'nguoi viet nam']);
 /** true for a foreign guest, false for a Vietnamese one, null while staff have not written the nationality down. */
@@ -26,6 +26,9 @@ type RoomRow = {
   id: string; code: string; status: string; property_id: string; property_name: string; unit_code: string | null;
   housekeeping: string; housekeeping_updated_at: string | null;
 };
+
+/** Vietnam day the guest was checked out; NULL for stays checked out before it was recorded. */
+const leftOnRecorded = vietnamDateOf('b.checked_out_at');
 
 const bookingStay = (date: string) => (row: BookingRow) => ({
   kind: 'booking' as const, id: row.id, code: row.code, version: row.version, status: row.status,
@@ -61,13 +64,15 @@ export async function todayBoard(pool: Pool, orgId: string, requested?: string) 
     SELECT b.id, b.code, b.version, b.status::text, b.room_id, r.code AS room_code, b.property_id, p.name AS property_name, p.unit_code,
       b.guest_name, b.guest_phone, b.num_guests, b.check_in::text, b.check_out::text, b.total_amount::text, b.channel,
       b.guest_nationality, b.residence_registered_at, r.housekeeping AS room_housekeeping,
-      CASE WHEN b.status='checked_out' THEN coalesce((SELECT (max(bn.night)+1)::text FROM booking_nights bn WHERE bn.booking_id=b.id), b.check_in::text)
+      CASE WHEN b.status='checked_out' THEN coalesce((${leftOnRecorded})::text,
+          (SELECT (max(bn.night)+1)::text FROM booking_nights bn WHERE bn.booking_id=b.id), b.check_in::text)
         ELSE b.check_out::text END AS left_on,
       (b.status IN ('pending','confirmed','checked_in') AND (b.status <> 'pending' OR b.expires_at >= clock_timestamp())) AS holding,
       (SELECT pm.status::text FROM payments pm WHERE pm.booking_id=b.id) AS payment_status
     FROM bookings b JOIN rooms r ON r.id=b.room_id JOIN properties p ON p.id=b.property_id
     WHERE b.org_id=$1 AND (b.check_in=$2::date OR b.check_out=$2::date OR b.status='checked_in'
-      OR (b.check_in <= $2::date AND b.check_out > $2::date AND b.status IN ('confirmed','checked_out')))`, [orgId, date])).rows;
+      OR (b.check_in <= $2::date AND b.check_out > $2::date AND b.status IN ('confirmed','checked_out'))
+      OR (b.status='checked_out' AND ${leftOnRecorded} = $2::date))`, [orgId, date])).rows;
   const leases = (await pool.query<LeaseRow>(`
     SELECT l.id, l.property_id, p.name AS property_name, p.unit_code, l.guest_name, l.phone, l.nationality,
       l.start_date::text, l.end_date::text, l.residence_status::text

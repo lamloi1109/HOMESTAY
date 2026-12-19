@@ -295,18 +295,19 @@ const PAID_CANCEL = 'booking đã nhận tiền nên chưa hủy được ở đ
 /** Today's date where the homestay operates; check-in eligibility is judged in Vietnam time. */
 export const vietnamDateOf = (timestamp: string) => `((${timestamp}) AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
 export const vietnamToday = vietnamDateOf('clock_timestamp()');
-const transitions: Record<BookingAction, { to: string; from: string[]; guard?: string }> = {
+const transitions: Record<BookingAction, { to: string; from: string[]; guard?: string; set?: string }> = {
   confirm: { to: 'confirmed', from: ['pending'], guard: 'AND expires_at >= clock_timestamp()' },
   // Money already recorded stays in the revenue report, so a paid stay is not cancelled here (refunds are not built yet).
   cancel: { to: 'cancelled', from: ['pending', 'confirmed'], guard: `AND NOT EXISTS (SELECT 1 FROM payments pm WHERE pm.booking_id=bookings.id AND pm.status='success')` },
   check_in: { to: 'checked_in', from: ['confirmed'], guard: `AND check_in <= ${vietnamToday}` },
-  check_out: { to: 'checked_out', from: ['checked_in'] },
+  // The day the guest really left decides where the Today board lists them, also after an overstay.
+  check_out: { to: 'checked_out', from: ['checked_in'], set: ',checked_out_at=clock_timestamp()' },
 };
 export async function transitionBooking(pool: Pool, id: string, expectedVersion: number, action: BookingAction): Promise<BookingRecord> {
   return transaction(pool, async db => {
     const rule = transitions[action];
     const result = await db.query<BookingRecord>(`
-      UPDATE bookings SET status=$3,version=version+1,expires_at=NULL,updated_at=now()
+      UPDATE bookings SET status=$3,version=version+1,expires_at=NULL,updated_at=now()${rule.set ?? ''}
       WHERE id=$1 AND version=$2 AND status=ANY($4::booking_status[])
       ${rule.guard ?? ''} RETURNING ${bookingFields}`,
     [id, expectedVersion, rule.to, rule.from]);

@@ -206,3 +206,30 @@ test('no-shows, early check-outs, dirty rooms for arrivals and leases ending soo
     assert.deepEqual((await today(ctx, f, day(-15)).expect(200)).body.leases_ending, []);
   } finally { await ctx.close(); }
 });
+
+test('a guest who checks out after their check-out day is a departure on the day they actually leave', async () => {
+  const ctx = await setupTest();
+  try {
+    const f = await seedFixture(ctx.pool);
+    const vnToday = (await ctx.pool.query("SELECT ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date)::text AS d")).rows[0].d;
+    const offset = (Date.parse(vnToday) - Date.parse(day(0))) / 86400000;
+    const vnDay = (n: number) => day(offset + n);
+    // Due out yesterday, stayed on, checked out today. The foreign guest was never registered.
+    const late = await act(ctx, f, await staffBooking(ctx, f, { guest_name: 'Late', check_in: vnDay(-3), check_out: vnDay(-1),
+      guest_nationality: 'Hàn Quốc' }), 'check-in');
+    const before = (await today(ctx, f, vnDay(0)).expect(200)).body;
+    assert.deepEqual(names(before.departures), ['booking:Late']);
+    assert.equal(before.departures[0].overstay, true);
+
+    await act(ctx, f, late, 'check-out');
+    const board = (await today(ctx, f, vnDay(0)).expect(200)).body;
+    assert.deepEqual(names(board.departures), ['booking:Late']);
+    assert.equal(board.departures[0].status, 'checked_out');
+    assert.equal(board.departures[0].overstay, false);
+    // Leaving does not end the residence obligation for that day.
+    assert.deepEqual(names(board.residence_pending), ['booking:Late']);
+    // It is not listed again on the original check-out day, nor the day after.
+    assert.deepEqual(names((await today(ctx, f, vnDay(-1)).expect(200)).body.departures), []);
+    assert.deepEqual(names((await today(ctx, f, vnDay(1)).expect(200)).body.departures), []);
+  } finally { await ctx.close(); }
+});

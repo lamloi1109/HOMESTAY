@@ -74,7 +74,7 @@ test('adopting a populated legacy head preserves accounts, booking codes, operat
     const roomRows = before.rooms as Array<{ row: Record<string, unknown> }>;
     assert.deepEqual(await records(ctx.pool), {
       ...before, room_blocks: [],
-      bookings: bookingRows.map(({ row }) => ({ row: { ...row, channel: 'web', guest_nationality: null, residence_registered_at: null } })),
+      bookings: bookingRows.map(({ row }) => ({ row: { ...row, channel: 'web', guest_nationality: null, residence_registered_at: null, checked_out_at: null } })),
       rooms: roomRows.map(({ row }) => ({ row: { ...row, housekeeping: 'clean', housekeeping_updated_at: null } })),
       inquiries: inquiryRows.map(({ row }) => ({ row: { ...row, wechat: null, language: null } })),
     });

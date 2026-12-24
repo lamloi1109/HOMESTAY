@@ -40,6 +40,13 @@ function parseTrustProxy(raw: string | undefined): boolean | number | string {
   return raw;
 }
 
+function isBareOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === value;
+  } catch { return false; }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const value = (key: string, fallback?: string) => env[`HOMESTAY_${key}`] ?? fallback;
   const integer = (key: string, fallback: number) => {
@@ -50,10 +57,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const storageBackend = value('STORAGE_BACKEND', 'local');
   if (storageBackend !== 'local' && storageBackend !== 'r2') throw new Error('Invalid HOMESTAY_STORAGE_BACKEND');
   if (value('JWT_ALGORITHM', 'HS256') !== 'HS256') throw new Error('Only HS256 JWTs are supported');
+  // Production must name the real site: the localhost default would make every browser call from
+  // the deployed frontend (inquiry form, admin) fail with a CORS error instead of a clear boot error.
+  if (env.NODE_ENV === 'production' && !value('CORS_ORIGINS')) {
+    throw new Error('Set HOMESTAY_CORS_ORIGINS in production, e.g. ["https://gaojihouse.example"]');
+  }
   const origins = value('CORS_ORIGINS', '["http://localhost:3000"]')!;
   const corsOrigins: unknown = JSON.parse(origins);
   if (!Array.isArray(corsOrigins) || !corsOrigins.every((s) => typeof s === 'string')) {
     throw new Error('HOMESTAY_CORS_ORIGINS must be a JSON string array');
+  }
+  if (env.NODE_ENV === 'production' && corsOrigins.length === 0) {
+    throw new Error('HOMESTAY_CORS_ORIGINS needs at least one origin in production');
+  }
+  // Browsers send Origin with no path or trailing slash and cors() compares strings exactly, so
+  // "https://site.com/" would silently never match. Reject it at boot instead.
+  for (const origin of corsOrigins) {
+    if (!isBareOrigin(origin)) {
+      throw new Error(`HOMESTAY_CORS_ORIGINS entry ${JSON.stringify(origin)} must be an origin like https://example.com, with no path or trailing slash`);
+    }
   }
   const jwtSecret = value('JWT_SECRET', 'dev-only-secret-change-in-production-0123456789')!;
   if (env.NODE_ENV === 'production' && (!value('JWT_SECRET') || jwtSecret.startsWith('dev-only-'))) {

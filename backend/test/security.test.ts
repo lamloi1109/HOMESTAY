@@ -172,10 +172,42 @@ test('API responses carry headers that stop sniffing and framing', async () => {
 
 test('production trusts one proxy hop by default so guests do not share one limit', async () => {
   const { loadConfig } = await import('../src/config.js');
-  const base = { HOMESTAY_JWT_SECRET: 'x'.repeat(40) };
+  const base = { HOMESTAY_JWT_SECRET: 'x'.repeat(40), HOMESTAY_CORS_ORIGINS: '["https://gaojihouse.example"]' };
   assert.equal(loadConfig({ ...base, NODE_ENV: 'production' }).trustProxy, 1);
   assert.equal(loadConfig({ ...base, NODE_ENV: 'production', HOMESTAY_TRUST_PROXY: 'false' }).trustProxy, false);
   assert.equal(loadConfig(base).trustProxy, false);
   assert.equal(loadConfig(base).allowRegistration, false);
   assert.equal(loadConfig(base).publicOrgSlug, 'gaoji-house');
+});
+
+test('production refuses to start without the real site in HOMESTAY_CORS_ORIGINS', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  const secret = { HOMESTAY_JWT_SECRET: 'x'.repeat(40) };
+  assert.throws(() => loadConfig({ ...secret, NODE_ENV: 'production' }), /Set HOMESTAY_CORS_ORIGINS in production/);
+  assert.deepEqual(
+    loadConfig({ ...secret, NODE_ENV: 'production', HOMESTAY_CORS_ORIGINS: '["https://gaojihouse.example"]' }).corsOrigins,
+    ['https://gaojihouse.example']);
+  assert.throws(() => loadConfig({ ...secret, NODE_ENV: 'production', HOMESTAY_CORS_ORIGINS: '[]' }), /at least one origin/);
+  // Development keeps the localhost default.
+  assert.deepEqual(loadConfig(secret).corsOrigins, ['http://localhost:3000']);
+});
+
+test('HOMESTAY_CORS_ORIGINS entries must be bare origins that a browser Origin header can match', async () => {
+  const { loadConfig } = await import('../src/config.js');
+  const withOrigins = (...origins: string[]) => ({ HOMESTAY_CORS_ORIGINS: JSON.stringify(origins) });
+  assert.deepEqual(loadConfig(withOrigins('https://gaojihouse.example', 'http://localhost:3000')).corsOrigins,
+    ['https://gaojihouse.example', 'http://localhost:3000']);
+  for (const bad of ['https://gaojihouse.example/', 'https://gaojihouse.example/admin', 'gaojihouse.example', 'HTTPS://GaoJiHouse.example']) {
+    assert.throws(() => loadConfig(withOrigins(bad)), /must be an origin like https:\/\/example\.com/, bad);
+  }
+});
+
+test('only the listed site gets the CORS header back', async () => {
+  const ctx = await setupTest();
+  try {
+    const allowed = await request(ctx.app).get('/health').set('Origin', 'http://localhost:3000').expect(200);
+    assert.equal(allowed.headers['access-control-allow-origin'], 'http://localhost:3000');
+    const other = await request(ctx.app).get('/health').set('Origin', 'https://evil.example').expect(200);
+    assert.equal(other.headers['access-control-allow-origin'], undefined);
+  } finally { await ctx.close(); }
 });

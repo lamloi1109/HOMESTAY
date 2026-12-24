@@ -155,6 +155,13 @@ chạy code mới**. Migration chạy được với code cũ.
 Sau khi deploy, mục "Cần khai báo tạm trú" sẽ liệt kê mọi khách đêm đang ở mà chưa ghi quốc tịch.
 Nhân viên ghi quốc tịch (khách Việt Nam tự biến mất khỏi danh sách) hoặc bấm "Đã khai báo".
 
+### Checklist deploy: trả phòng trễ (migration 005)
+
+Bản này thêm migration `005_checked_out_at`: cột `bookings.checked_out_at` (có thể để trống), ghi lúc
+nhân viên bấm check-out, để bảng Hôm nay vẫn thấy khách ở quá ngày rồi mới trả phòng. Như các bản trước:
+**backup, chạy `node dist/db/migrate.js`, rồi mới chạy code mới**. Code mới đọc cột này ở bảng Hôm nay và ghi nó khi check-out,
+nên chạy code trước migration thì bảng Hôm nay và nút check-out lỗi. Migration chạy được với code cũ.
+
 ### Checklist deploy: bảo mật
 
 1. **Đăng ký công khai đã tắt.** `POST /api/v1/auth/register` trả 403 trừ khi đặt
@@ -188,6 +195,7 @@ Cấu hình trong `backend/.env.example`: `HOMESTAY_DATABASE_URL`,
 `postgresql+asyncpg://` hoặc `postgresql+psycopg://` được chuẩn hóa ở boundary config.
 Production phải đặt JWT secret riêng. Local uploads cần volume bền vững; R2 không cần volume.
 
+Deploy lần đầu lên Neon, Render và Cloudflare: làm theo [checklist deploy lần đầu](docs/first-deploy.md).
 Xem [migration, cutover và rollback](docs/backend-migration.md) trước khi triển khai,
 và [HTTP contract baseline](docs/backend-api-contract.md) để tra endpoint.
 Python `backend/app`, `tests` và Alembic `migrations` được giữ làm reference/rollback;

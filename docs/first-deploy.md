@@ -138,7 +138,9 @@ Site không có trang đăng ký. Làm một lần:
 ## Các lần deploy sau
 
 Khi một PR có migration mới (file trong `backend/src/db/migrations/`):
-**sao lưu, chạy `node dist/db/migrate.js` từ máy bạn với chuỗi Direct, rồi mới để Render deploy code mới.**
+**sao lưu, rồi từ máy bạn lấy code mới (`git pull`), chạy `npm ci && npm run build` trong `backend/`
+(để `dist/` có file migration mới), chạy `node dist/db/migrate.js` với chuỗi Direct, rồi mới để Render
+deploy code mới.**
 Các migration 002 đến 005 đều chạy được với code cũ, nên chạy migrate trước là an toàn. PR có
 migration mới thì đọc ghi chú deploy trong PR đó.
 

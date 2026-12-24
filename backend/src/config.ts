@@ -67,6 +67,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (!Array.isArray(corsOrigins) || !corsOrigins.every((s) => typeof s === 'string')) {
     throw new Error('HOMESTAY_CORS_ORIGINS must be a JSON string array');
   }
+  if (env.NODE_ENV === 'production' && corsOrigins.length === 0) {
+    throw new Error('HOMESTAY_CORS_ORIGINS needs at least one origin in production');
+  }
   // Browsers send Origin with no path or trailing slash and cors() compares strings exactly, so
   // "https://site.com/" would silently never match. Reject it at boot instead.
   for (const origin of corsOrigins) {

@@ -187,6 +187,7 @@ test('production refuses to start without the real site in HOMESTAY_CORS_ORIGINS
   assert.deepEqual(
     loadConfig({ ...secret, NODE_ENV: 'production', HOMESTAY_CORS_ORIGINS: '["https://gaojihouse.example"]' }).corsOrigins,
     ['https://gaojihouse.example']);
+  assert.throws(() => loadConfig({ ...secret, NODE_ENV: 'production', HOMESTAY_CORS_ORIGINS: '[]' }), /at least one origin/);
   // Development keeps the localhost default.
   assert.deepEqual(loadConfig(secret).corsOrigins, ['http://localhost:3000']);
 });
